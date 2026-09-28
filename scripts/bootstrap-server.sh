@@ -39,6 +39,20 @@ ssh "$SSH_HOST" bash << ENDSSH
     apt-get install -y certbot
   fi
 
+  echo "--- Enabling auto-renewal..."
+  if systemctl list-unit-files | grep -q '^certbot.timer'; then
+    systemctl enable --now certbot.timer
+  fi
+
+  cat > /etc/cron.d/interface-certbot <<'CRON'
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+0 3 * * * root certbot renew --quiet --deploy-hook "docker compose -f /home/deploy/interface/docker-compose.prod.yml exec -T nginx nginx -s reload" >> /var/log/interface-certbot.log 2>&1
+CRON
+  chmod 0644 /etc/cron.d/interface-certbot
+  touch /var/log/interface-certbot.log
+  chmod 0644 /var/log/interface-certbot.log
+
   echo "--- Verifying GitHub deploy key..."
   if [ ! -f /home/deploy/.ssh/interface_deploy_key ]; then
     echo "ERROR: /home/deploy/.ssh/interface_deploy_key not found."

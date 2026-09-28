@@ -13,6 +13,9 @@ ssh -i ~/.ssh/interface_deploy_key "$SSH_HOST" bash << EOF
   echo "==> Pulling latest code..."
   GIT_SSH_COMMAND="ssh -i /home/deploy/.ssh/interface_deploy_key" git pull origin main
 
+  echo "==> Renewing TLS certificates if needed..."
+  certbot renew --quiet --deploy-hook "docker compose -f /home/deploy/interface/docker-compose.prod.yml exec -T nginx nginx -s reload" || true
+
   echo "==> Building images..."
   docker compose -f docker-compose.prod.yml build
 
