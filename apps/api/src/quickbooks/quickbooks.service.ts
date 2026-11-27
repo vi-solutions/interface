@@ -700,13 +700,13 @@ export class QuickbooksService {
   ): Promise<void> {
     const existing = await this.getInvoiceEditSnapshot(qboId);
     if (existing.syncToken !== params.expectedSyncToken) {
-      throw new ConflictException("This invoice changed in QuickBooks. Review the current QBO invoice again before saving, or save to the Dashboard only.");
+      throw new ConflictException("This invoice changed in QuickBooks. Review the current QBO invoice again before saving.");
     }
     if (existing.customerRef !== params.customerRef) {
-      throw new ConflictException("The destination project's client does not match the QBO invoice customer. Change the customer in QBO first, then save to the Dashboard only.");
+      throw new ConflictException("The destination project's client does not match the QBO invoice customer. Choose a project whose client matches the QBO invoice customer.");
     }
     if (!existing.canUpdate) {
-      throw new BadRequestException("This QBO invoice is voided or contains line types the Dashboard cannot safely replace. Make changes in QBO and save to the Dashboard only.");
+      throw new BadRequestException("This QBO invoice is voided or contains line types the Dashboard cannot safely replace. This invoice cannot be edited here.");
     }
     const lines = await this.buildInvoiceLines(params.lineItems);
 

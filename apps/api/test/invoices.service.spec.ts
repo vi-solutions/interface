@@ -210,7 +210,7 @@ describe("safe invoice editing", () => {
     const service = new InvoicesService(pool as never, qbo as never);
     jest.spyOn(service, "findById").mockResolvedValue({} as never);
     const dto = {
-      saveMode: "dashboard" as const,
+      qboSyncToken: "7",
       lineItems: [
         { type: "time" as const, description: "Edited labour", quantity: 2.1, unitCents: 9000 },
         { type: "fee" as const, description: "In kind", quantity: -0.25, unitCents: 9000 },
@@ -219,12 +219,16 @@ describe("safe invoice editing", () => {
     return { service, client, pool, qbo, dto };
   }
 
-  it("saves Dashboard-only changes without posting to QBO or changing its link", async () => {
+  it("synchronizes edits without changing the QBO link or rounding quantities", async () => {
     const { service, client, qbo, dto } = setup();
     await service.update("invoice-1", dto);
-    expect(qbo.updateInvoice).not.toHaveBeenCalled();
+    expect(qbo.updateInvoice).toHaveBeenCalledWith("2824", expect.objectContaining({
+      lineItems: [
+        expect.objectContaining({ quantity: 2.1, unitCents: 9000 }),
+        expect.objectContaining({ quantity: -0.25, unitCents: 9000 }),
+      ],
+    }));
     expect(qbo.createInvoice).not.toHaveBeenCalled();
-    expect(qbo.getInvoiceEditSnapshot).not.toHaveBeenCalled();
     const writes = client.query.mock.calls;
     const update = writes.find(([sql]) => sql.includes("UPDATE invoices"))!;
     expect(update[0]).not.toContain("qbo_invoice_id =");
@@ -233,14 +237,13 @@ describe("safe invoice editing", () => {
     expect(items.map(([, params]) => params[4])).toEqual([2.1, -0.25]);
   });
 
-  it("moves an invoice locally after verifying that QBO already has the destination customer", async () => {
+  it("synchronizes project reassignment with the linked QBO invoice", async () => {
     const { service, pool, client, qbo, dto } = setup();
     pool.query.mockResolvedValueOnce({ rows: [{
       project_id: "project-1", qbo_invoice_id: "2824", status: "draft",
     }] }).mockResolvedValueOnce({ rows: [{ name: "Destination", code: "NEW", qbo_customer_id: "customer-1" }] });
     await service.update("invoice-1", { ...dto, projectId: "project-2" });
-    expect(qbo.getInvoiceEditSnapshot).toHaveBeenCalledWith("2824");
-    expect(qbo.updateInvoice).not.toHaveBeenCalled();
+    expect(qbo.updateInvoice).toHaveBeenCalledWith("2824", expect.objectContaining({ customerRef: "customer-1" }));
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("project_id = $5"), ["invoice-1", null, null, 16650, "project-2"]);
   });
 
@@ -248,21 +251,38 @@ describe("safe invoice editing", () => {
     const { service, pool, qbo, dto } = setup();
     pool.query.mockResolvedValueOnce({ rows: [{ project_id: "project-1", qbo_invoice_id: "2824", status: "draft" }] })
       .mockResolvedValueOnce({ rows: [{ name: "Other client", qbo_customer_id: "other-customer" }] });
+    qbo.updateInvoice.mockRejectedValue(new Error("The destination project's client does not match the QBO invoice customer."));
     await expect(service.update("invoice-1", { ...dto, projectId: "project-2" })).rejects.toThrow("destination project's client");
     expect(pool.connect).not.toHaveBeenCalled();
+    expect(qbo.updateInvoice).toHaveBeenCalledWith("2824", expect.objectContaining({ customerRef: "other-customer" }));
+  });
+
+  it("rejects the removed local-only mode even with a valid review token", async () => {
+    const { service, pool, qbo, dto } = setup();
+    const staleRequest = { ...dto, saveMode: "dashboard" };
+    await expect(service.update("invoice-1", staleRequest)).rejects.toThrow("must be synchronized");
     expect(qbo.updateInvoice).not.toHaveBeenCalled();
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+
+  it("allows unlinked drafts to be edited before their initial sync", async () => {
+    const { service, pool, client, qbo, dto } = setup();
+    pool.query.mockResolvedValueOnce({ rows: [{ project_id: "project-1", status: "draft", qbo_invoice_id: null }] });
+    await service.update("invoice-1", { ...dto, qboSyncToken: undefined });
+    expect(qbo.updateInvoice).not.toHaveBeenCalled();
+    expect(client.query).toHaveBeenCalledWith("COMMIT");
   });
 
   it("requires a reviewed QBO version before updating both systems", async () => {
     const { service, pool, qbo, dto } = setup();
-    await expect(service.update("invoice-1", { ...dto, saveMode: "quickbooks" })).rejects.toThrow("Review the current QBO invoice");
+    await expect(service.update("invoice-1", { ...dto, qboSyncToken: undefined })).rejects.toThrow("Review the current QBO invoice");
     expect(qbo.updateInvoice).not.toHaveBeenCalled();
     expect(pool.connect).not.toHaveBeenCalled();
   });
 
   it("updates the same linked QBO invoice and passes the reviewed version", async () => {
     const { service, qbo, dto } = setup();
-    await service.update("invoice-1", { ...dto, saveMode: "quickbooks", qboSyncToken: "7" });
+    await service.update("invoice-1", dto);
     expect(qbo.updateInvoice).toHaveBeenCalledWith("2824", expect.objectContaining({ expectedSyncToken: "7", customerRef: "customer-1" }));
     expect(qbo.createInvoice).not.toHaveBeenCalled();
   });
@@ -270,7 +290,7 @@ describe("safe invoice editing", () => {
   it("does not persist local changes if the QBO update fails", async () => {
     const { service, pool, qbo, dto } = setup();
     qbo.updateInvoice.mockRejectedValue(new Error("QBO refused update"));
-    await expect(service.update("invoice-1", { ...dto, saveMode: "quickbooks", qboSyncToken: "7" })).rejects.toThrow("QBO refused update");
+    await expect(service.update("invoice-1", dto)).rejects.toThrow("QBO refused update");
     expect(pool.connect).not.toHaveBeenCalled();
   });
 });

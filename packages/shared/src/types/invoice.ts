@@ -76,7 +76,6 @@ export interface CreateInvoiceDto {
 /** Billing period and QBO identity remain fixed after creation. */
 export interface UpdateInvoiceDto {
   projectId?: string;
-  saveMode?: "dashboard" | "quickbooks";
   qboSyncToken?: string;
   notes?: string;
   dueDate?: string;

@@ -77,7 +77,6 @@ export default function InvoiceDetailPage() {
   const [editDueDate, setEditDueDate] = useState("");
   const [editProjectId, setEditProjectId] = useState("");
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
-  const [saveMode, setSaveMode] = useState<"dashboard" | "quickbooks">("dashboard");
   const [qboSnapshot, setQboSnapshot] = useState<QboInvoiceEditSnapshot | null>(null);
   const [reviewingQbo, setReviewingQbo] = useState(false);
 
@@ -118,7 +117,6 @@ export default function InvoiceDetailPage() {
       })),
     );
     setEditProjectId(invoice.projectId);
-    setSaveMode("dashboard");
     setQboSnapshot(null);
     api<ApiListResponse<ProjectWithClient>>("/projects?includeArchived=true")
       .then((res) => setProjects(res.data))
@@ -179,8 +177,7 @@ export default function InvoiceDetailPage() {
             dueDate: editDueDate || undefined,
             lineItems: editLineItems,
             projectId: editProjectId,
-            saveMode,
-            qboSyncToken: saveMode === "quickbooks" ? qboSnapshot?.syncToken : undefined,
+            qboSyncToken: qboSnapshot?.syncToken,
           }),
         },
       );
@@ -304,41 +301,27 @@ export default function InvoiceDetailPage() {
 
                 {invoice.qboInvoiceId && (
                   <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-                    <label htmlFor="invoice-save-mode" className="block text-sm font-medium mb-1">Where to save changes</label>
-                    <select
-                      id="invoice-save-mode"
-                      value={saveMode}
-                      onChange={(event) => { setSaveMode(event.target.value as "dashboard" | "quickbooks"); setQboSnapshot(null); }}
-                      className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"
-                    >
-                      <option value="dashboard">Dashboard only — already updated in QBO</option>
-                      <option value="quickbooks">Dashboard and QuickBooks</option>
-                    </select>
-                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                      {saveMode === "dashboard"
-                        ? "Updates this Dashboard record and keeps its QBO link. No changes are sent to QuickBooks. Moving to another client requires that QBO already shows that client."
-                        : "Replaces the linked QBO invoice's line items, notes, and due date with these edits. Review its current contents first."}
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      Save updates this invoice in QuickBooks and the Dashboard. Review the current QuickBooks invoice before saving your changes.
                     </p>
-                    {saveMode === "quickbooks" && (
-                      <div className="mt-3">
-                        <Button variant="secondary" onClick={reviewQuickbooks} disabled={reviewingQbo || saving}>
-                          {reviewingQbo ? "Loading QBO invoice…" : "Review Current QBO Invoice"}
-                        </Button>
-                        {qboSnapshot && (
-                          <div className="mt-3 text-sm">
-                            <p className="font-medium">Current QuickBooks invoice {qboSnapshot.invoiceNumber ? `#${qboSnapshot.invoiceNumber}` : "(unnumbered)"}</p>
-                            <p>Due: {qboSnapshot.dueDate ? formatDate(qboSnapshot.dueDate) : "—"}</p>
-                            <p className="whitespace-pre-wrap">Notes: {qboSnapshot.notes || "—"}</p>
-                            <ul className="my-2 space-y-1">
-                              {qboSnapshot.lineItems.map((line, index) => (
-                                <li key={index}>{line.description || "Service"} · {line.quantity} × {formatMoney(line.unitCents)} = {formatMoney(line.totalCents)}</li>
-                              ))}
-                            </ul>
-                            {!qboSnapshot.canUpdate && <p className="text-red-600 dark:text-red-400">This invoice cannot safely be replaced from the Dashboard. Make edits in QBO and use Dashboard only.</p>}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <div className="mt-3">
+                      <Button variant="secondary" onClick={reviewQuickbooks} disabled={reviewingQbo || saving}>
+                        {reviewingQbo ? "Loading QBO invoice…" : "Review Current QBO Invoice"}
+                      </Button>
+                      {qboSnapshot && (
+                        <div className="mt-3 text-sm">
+                          <p className="font-medium">Current QuickBooks invoice {qboSnapshot.invoiceNumber ? `#${qboSnapshot.invoiceNumber}` : "(unnumbered)"}</p>
+                          <p>Due: {qboSnapshot.dueDate ? formatDate(qboSnapshot.dueDate) : "—"}</p>
+                          <p className="whitespace-pre-wrap">Notes: {qboSnapshot.notes || "—"}</p>
+                          <ul className="my-2 space-y-1">
+                            {qboSnapshot.lineItems.map((line, index) => (
+                              <li key={index}>{line.description || "Service"} · {line.quantity} × {formatMoney(line.unitCents)} = {formatMoney(line.totalCents)}</li>
+                            ))}
+                          </ul>
+                          {!qboSnapshot.canUpdate && <p className="text-red-600 dark:text-red-400">This invoice cannot safely be replaced from the Dashboard. It is voided or contains unsupported line types.</p>}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -453,9 +436,9 @@ export default function InvoiceDetailPage() {
                 <div className="flex gap-2">
                   <Button
                     onClick={handleSave}
-                    disabled={saving || editLineItems.length === 0 || (!!invoice.qboInvoiceId && saveMode === "quickbooks" && !qboSnapshot?.canUpdate)}
+                    disabled={saving || editLineItems.length === 0 || (!!invoice.qboInvoiceId && !qboSnapshot?.canUpdate)}
                   >
-                    {saving ? "Saving…" : invoice.qboInvoiceId ? saveMode === "dashboard" ? "Save Dashboard Only" : "Save Dashboard & QBO" : "Save Changes"}
+                    {saving ? "Saving…" : "Save"}
                   </Button>
                   <Button
                     variant="secondary"

@@ -483,9 +483,9 @@ export class InvoicesService {
       throw new BadRequestException("Voided invoices cannot be edited.");
     }
     const lineItems = this.normalizeLineItems(dto.lineItems, false);
-    const saveMode = dto.saveMode ?? "quickbooks";
-    if (!["dashboard", "quickbooks"].includes(saveMode)) {
-      throw new BadRequestException("Choose Dashboard only or Dashboard and QuickBooks.");
+    // Reject stale clients that still offer a local-only save.
+    if ("saveMode" in dto && dto.saveMode !== undefined && dto.saveMode !== "quickbooks") {
+      throw new BadRequestException("Invoice changes must be synchronized with QuickBooks. Refresh the page before saving.");
     }
     const projectId = dto.projectId ?? invoice.project_id;
     let project = {
@@ -500,12 +500,6 @@ export class InvoicesService {
       );
       if (!projects[0]) throw new NotFoundException("Destination project not found");
       project = projects[0];
-      if (invoice.qbo_invoice_id && saveMode === "dashboard") {
-        const current = await this.qbo.getInvoiceEditSnapshot(invoice.qbo_invoice_id);
-        if (project.qbo_customer_id !== current.customerRef) {
-          throw new ConflictException("The destination project's client must match the customer on the linked QBO invoice. Update QBO or choose the matching project first.");
-        }
-      }
     }
 
     const totalCents = lineItems.reduce(
@@ -513,14 +507,14 @@ export class InvoicesService {
       0,
     );
 
-    if (invoice.qbo_invoice_id && saveMode === "quickbooks") {
+    if (invoice.qbo_invoice_id) {
       if (!project.qbo_customer_id) {
         throw new BadRequestException(
           "This project's client is not linked to a QuickBooks customer.",
         );
       }
       if (typeof dto.qboSyncToken !== "string" || !dto.qboSyncToken) {
-        throw new ConflictException("Review the current QBO invoice before updating both systems, or choose Dashboard only if you already updated QBO.");
+        throw new ConflictException("Review the current QBO invoice before saving your changes.");
       }
       await this.qbo.updateInvoice(invoice.qbo_invoice_id, {
         customerRef: project.qbo_customer_id,

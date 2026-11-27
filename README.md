@@ -107,21 +107,19 @@ idempotency key. If the API starts after 4 p.m., it catches up for that weekday 
 
 ## Editing linked invoices
 
-The invoice editor defaults to **Dashboard only — already updated in QBO**.
-Use this to match changes already made in QuickBooks, including negative lines and
-project reassignment, without writing to QBO. The internal Dashboard ID and linked
-QBO ID stay fixed. Moving a linked invoice checks that the destination client's QBO
-customer matches the existing QBO invoice. This changes the invoice association;
-underlying time and expense records are not moved.
+The invoice editor has one **Save** action. For linked invoices, review the current
+QuickBooks invoice first; saving then updates that same QBO invoice and the
+Dashboard record. Their IDs stay fixed. The destination project's client must
+match the QBO invoice customer. Reassigning an invoice does not move its underlying
+time and expense records.
 
-To send new changes to QBO, select **Dashboard and QuickBooks**, review the current
-QBO invoice, then save. This replaces its line items, notes, due date, and customer
-with the editor's values. A QBO version check blocks stale edits. Unsupported QBO
-line types and voided invoices cannot be overwritten. Edited quantities are kept
-exactly; the half-hour rounding rule applies when creating invoices, not editing.
-A failed QBO update does not save the proposed Dashboard changes. QBO and PostgreSQL
-do not share a transaction: if a QBO write succeeds but the local database write
-fails, reconcile the Dashboard using Dashboard only after checking QBO.
+Saving replaces the linked invoice's line items, notes, and due date. A QBO version
+check blocks stale edits. Unsupported QBO line types and voided invoices cannot be
+overwritten. Edited quantities are kept exactly; the half-hour rounding rule
+applies when creating invoices, not editing. A failed QBO update does not save the
+proposed Dashboard changes. QBO and PostgreSQL do not share a transaction: if a QBO
+write succeeds but the local write fails, review QBO again and retry the save.
+Unlinked drafts can still be edited before their initial sync.
 
 ## Error reporting with Sentry
 
@@ -159,8 +157,8 @@ mapped to a different account blocks the sync with an actionable error rather th
 silently posting to Service income. The expense product mapping is checked on each sync.
 
 Labour and fee/credit lines continue using **Service**. Both invoice creation and
-explicit **Dashboard and QuickBooks** saves use these mappings. Dashboard-only
-saves do not write to QBO, and existing QBO invoices are not bulk-reclassified.
+edits to linked invoices use these mappings. Existing QBO invoices are not
+bulk-reclassified.
 Imported expense lines are classified automatically; use the line-type selector
 when adding or correcting an expense manually.
 
