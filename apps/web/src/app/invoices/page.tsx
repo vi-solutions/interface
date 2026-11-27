@@ -16,6 +16,7 @@ import { api } from "@/lib/api";
 import { dateToDateInputValue, formatDateString } from "@/lib/dates";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
+import { useToast } from "@/lib/toast-context";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
 import { InvoiceContributionTool } from "@/components/invoice-contribution-tool";
@@ -569,9 +570,11 @@ export default function InvoicesPage() {
   const { authenticated } = useRequireAuth();
   const { user: currentUser } = useAuth();
   const router = useRouter();
+  const { addToast } = useToast();
 
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
   const [search, setSearch] = useState("");
+  const [syncing, setSyncing] = useState(false);
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -610,6 +613,25 @@ export default function InvoicesPage() {
 
   if (!authenticated || !currentUser?.isAdmin) return null;
 
+  async function handleSync() {
+    setSyncing(true);
+    setError(null);
+    try {
+      const { data } = await api<ApiResponse<{ synced: number; failed: Array<{ id: string; message: string }> }>>(
+        "/invoices/sync", { method: "POST" },
+      );
+      await loadInvoices();
+      if (data.failed.length) {
+        setError(data.failed.map((item) => `Invoice ${item.id}: ${item.message}`).join(" "));
+        addToast(`${data.synced} synced; ${data.failed.length} could not sync`, "error");
+      } else {
+        addToast(data.synced ? `${data.synced} invoice${data.synced === 1 ? "" : "s"} synced from QuickBooks` : "No linked invoices to sync", data.synced ? "success" : "info");
+      }
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Failed to sync invoices", "error");
+    } finally { setSyncing(false); }
+  }
+
   async function handlePreview(
     projectId: string,
     periodStart: string,
@@ -638,6 +660,7 @@ export default function InvoicesPage() {
       }),
     });
     setInvoices((prev) => [res.data as unknown as InvoiceListItem, ...prev]);
+    addToast("Invoice created successfully");
     setShowNew(false);
     setPreview(null);
     setPendingParams(null);
@@ -664,7 +687,12 @@ export default function InvoicesPage() {
           subtitle="Generate and push invoices to QuickBooks"
         >
           {!showNew && (
-            <Button onClick={() => setShowNew(true)}>New Invoice</Button>
+            <>
+              <Button variant="secondary" onClick={handleSync} disabled={syncing} title="Pull the latest linked invoices from QuickBooks">
+                {syncing ? "Syncing…" : "Sync now"}
+              </Button>
+              <Button onClick={() => setShowNew(true)} disabled={syncing}>New Invoice</Button>
+            </>
           )}
         </PageHeader>
 
@@ -734,17 +762,15 @@ export default function InvoicesPage() {
                   >
                     <td className="px-5 py-3 font-medium">
                       <Link
-                        href={`/projects/${inv.projectId}`}
-                        className="hover:text-emerald-600 dark:hover:text-emerald-400"
+                        href={`/invoices/${inv.id}`}
+                        className="row-link hover:text-emerald-600 dark:hover:text-emerald-400"
                       >
                         {inv.project.name}
                       </Link>
                     </td>
                     <td className="px-5 py-3 text-gray-600 dark:text-gray-400 tabular-nums">
-                      <Link href={`/invoices/${inv.id}`} className="row-link hover:text-emerald-600 dark:hover:text-emerald-400">
-                        {formatDate(inv.periodStart)} –{" "}
-                        {formatDate(inv.periodEnd)}
-                      </Link>
+                      {formatDate(inv.periodStart)} –{" "}
+                      {formatDate(inv.periodEnd)}
                     </td>
                     <td className="px-5 py-3 text-right tabular-nums font-medium">
                       {formatMoney(inv.totalCents)}

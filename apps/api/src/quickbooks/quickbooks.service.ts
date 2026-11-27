@@ -660,6 +660,41 @@ export class QuickbooksService {
     return { id: result.Invoice.Id, number: result.Invoice.DocNumber || null };
   }
 
+  /** Read-only pull used by the manual invoice sync. Never writes to QBO. */
+  async getInvoiceForSync(qboId: string) {
+    const { Invoice: invoice } = await this.qboGet<{
+      Invoice: {
+        Id: string; CustomerRef: { value: string }; DocNumber?: string;
+        DueDate?: string; CustomerMemo?: { value: string }; PrivateNote?: string;
+        EmailStatus?: string; Balance: number;
+        Line: Array<{
+          DetailType: string; Description?: string; Amount?: number;
+          SalesItemLineDetail?: { Qty?: number; UnitPrice?: number; ItemRef?: { name?: string } };
+        }>;
+      };
+    }>(`/invoice/${encodeURIComponent(qboId)}`);
+    if (!invoice || invoice.Id !== qboId) throw new BadRequestException("QuickBooks returned an unexpected invoice.");
+    const voided = !!invoice.PrivateNote?.startsWith("Voided");
+    if (!voided && invoice.Line.some((line) => !["SalesItemLineDetail", "SubTotalLineDetail"].includes(line.DetailType))) {
+      throw new BadRequestException("This invoice contains unsupported QuickBooks line types; it was left unchanged.");
+    }
+    return {
+      customerRef: invoice.CustomerRef.value,
+      number: invoice.DocNumber || null,
+      notes: invoice.CustomerMemo?.value || null,
+      dueDate: invoice.DueDate || null,
+      status: voided ? "void" as const : invoice.Balance === 0 ? "paid" as const
+        : invoice.EmailStatus === "EmailSent" ? "sent" as const : "draft" as const,
+      lineItems: invoice.Line.filter((line) => line.DetailType === "SalesItemLineDetail").map((line) => ({
+        description: line.Description || "Service",
+        quantity: line.SalesItemLineDetail?.Qty ?? 1,
+        unitCents: Math.round((line.SalesItemLineDetail?.UnitPrice ?? line.Amount ?? 0) * 100),
+        totalCents: Math.round((line.Amount ?? 0) * 100),
+        expense: line.SalesItemLineDetail?.ItemRef?.name === "Billable Expenses",
+      })),
+    };
+  }
+
   async getInvoiceEditSnapshot(qboId: string): Promise<QboInvoiceEditSnapshot> {
     const { Invoice: invoice } = await this.qboGet<{
       Invoice: {

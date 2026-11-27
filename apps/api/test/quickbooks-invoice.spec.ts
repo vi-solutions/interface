@@ -190,3 +190,26 @@ describe("Billable Expenses product mapping", () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe("QuickBooks manual invoice pull", () => {
+  const invoice = { Id: "123", CustomerRef: { value: "customer" }, DocNumber: "1596", Balance: 25, EmailStatus: "NotSet", Line: [
+    { DetailType: "SalesItemLineDetail", Description: "Mileage", Amount: 7.2, SalesItemLineDetail: { Qty: 10, UnitPrice: 0.72, ItemRef: { name: "Billable Expenses" } } },
+  ] };
+  it.each([
+    [{}, "draft"], [{ EmailStatus: "EmailSent" }, "sent"], [{ Balance: 0 }, "paid"],
+    [{ Balance: 0, PrivateNote: "Voided" }, "void"],
+  ])("derives current QBO status including reopened payments: %j", async (changes, status) => {
+    const service = new QuickbooksService({} as never);
+    jest.spyOn(service, "qboGet").mockResolvedValue({ Invoice: { ...invoice, ...changes } });
+    const post = jest.spyOn(service, "qboPost");
+    const result = await service.getInvoiceForSync("123");
+    expect(result.status).toBe(status);
+    expect(result.lineItems[0]).toEqual({ description: "Mileage", quantity: 10, unitCents: 72, totalCents: 720, expense: true });
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("rejects unsupported lines instead of silently discarding them", async () => {
+    const service = new QuickbooksService({} as never);
+    jest.spyOn(service, "qboGet").mockResolvedValue({ Invoice: { ...invoice, Line: [{ DetailType: "DiscountLineDetail", Amount: 5 }] } });
+    await expect(service.getInvoiceForSync("123")).rejects.toThrow("unsupported");
+  });
+});

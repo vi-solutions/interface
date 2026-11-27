@@ -294,3 +294,60 @@ describe("safe invoice editing", () => {
     expect(pool.connect).not.toHaveBeenCalled();
   });
 });
+
+describe("manual invoice sync", () => {
+  function setup() {
+    const invoice = { id: "invoice-1", qbo_invoice_id: "2824", qbo_customer_id: "customer-1", sync_version: "2026-11-27 12:00:00.123456+00", project_name: "Original project", project_code: "OLD", period_start: "2026-05-01", period_end: "2026-06-30" };
+    const db = { query: jest.fn(async (sql: string) => ({ rows: sql.startsWith("SELECT id") ? [{ id: invoice.id }] : sql.startsWith("SELECT type") ? [{ type: "fee", description: "In kind" }] : [] })), release: jest.fn() };
+    const pool = { query: jest.fn().mockResolvedValue({ rows: [invoice] }), connect: jest.fn().mockResolvedValue(db) };
+    const remote = { customerRef: "customer-1", number: "1596", notes: "Updated in QBO", dueDate: "2026-12-01", status: "sent", lineItems: [
+      { description: "[OLD] Original project: In kind (05/01/2026 - 06/30/2026)", quantity: -0.25, unitCents: 9000, totalCents: -2250, expense: false },
+      { description: "Mileage", quantity: 10, unitCents: 72, totalCents: 720, expense: true },
+    ] };
+    const qbo = { getConnection: jest.fn().mockResolvedValue({}), getInvoiceForSync: jest.fn().mockResolvedValue(remote) };
+    return { service: new InvoicesService(pool as never, qbo as never), pool, db, qbo, remote, invoice };
+  }
+
+  it("pulls details and status atomically while preserving signed quantities and line types", async () => {
+    const { service, db } = setup();
+    expect(await service.syncFromQuickbooks()).toEqual({ synced: 1, failed: [] });
+    const writes = db.query.mock.calls as unknown as Array<[string, unknown[]]>;
+    expect(writes.find(([sql]) => sql.startsWith("UPDATE invoices"))![1]).toEqual(["invoice-1", "1596", "Updated in QBO", "2026-12-01", "sent", -1530]);
+    const items = writes.filter(([sql]) => sql.includes("INSERT INTO invoice_line_items"));
+    expect(items[0][1].slice(1)).toEqual(["invoice-1", "fee", "In kind", -0.25, 9000, -2250, 0]);
+    expect(items[1][1][2]).toBe("expense");
+    expect(db.query).toHaveBeenCalledWith("COMMIT");
+    expect(db.release).toHaveBeenCalled();
+  });
+
+  it("continues syncing other invoices after a QBO failure", async () => {
+    const { service, pool, qbo, invoice } = setup();
+    pool.query.mockResolvedValue({ rows: [{ ...invoice, id: "failed" }, invoice] });
+    qbo.getInvoiceForSync.mockRejectedValueOnce(new Error("QBO unavailable"));
+    expect(await service.syncFromQuickbooks()).toEqual({ synced: 1, failed: [{ id: "failed", message: "QBO unavailable" }] });
+    expect(pool.connect).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves invoices with mismatched customers unchanged", async () => {
+    const { service, qbo, remote, pool } = setup();
+    qbo.getInvoiceForSync.mockResolvedValue({ ...remote, customerRef: "different" });
+    expect((await service.syncFromQuickbooks()).failed).toHaveLength(1);
+    expect(pool.connect).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite an invoice changed locally during the pull", async () => {
+    const { service, db } = setup();
+    db.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] });
+    expect((await service.syncFromQuickbooks()).failed[0].message).toContain("changed during sync");
+    expect(db.query).toHaveBeenCalledWith("ROLLBACK");
+    expect(db.query).not.toHaveBeenCalledWith("COMMIT");
+    expect(db.release).toHaveBeenCalled();
+  });
+
+  it("rejects sync when disconnected", async () => {
+    const { service, qbo, pool } = setup();
+    qbo.getConnection.mockResolvedValue(null);
+    await expect(service.syncFromQuickbooks()).rejects.toThrow("Connect QuickBooks");
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+});

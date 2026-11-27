@@ -46,6 +46,12 @@ export class InvoicesController {
     return this.invoicesService.getQuickbooksSnapshot(id).then((data) => ({ data }));
   }
 
+  @Post("sync")
+  sync(@Req() req: { user: { isAdmin: boolean } }) {
+    if (!req.user.isAdmin) throw new ForbiddenException("Admin access required");
+    return this.invoicesService.syncFromQuickbooks().then((data) => ({ data }));
+  }
+
   @Post()
   create(@Body() dto: CreateInvoiceDto) {
     return this.invoicesService.create(dto).then((data) => ({ data }));

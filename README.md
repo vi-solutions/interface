@@ -105,6 +105,38 @@ Delivery claims are stored per user and date to prevent duplicate reminders acro
 API instances and restarts. Failed deliveries are retried with the same email
 idempotency key. If the API starts after 4 p.m., it catches up for that weekday only.
 
+## QuickBooks webhook status updates
+
+`POST /webhooks/quickbooks` accepts Intuit's legacy notifications and CloudEvents
+(single events or batches). Set `QBO_WEBHOOK_VERIFIER_TOKEN` for the corresponding
+Intuit environment. The handler verifies the HMAC signature against the exact raw
+request body, then filters events to the connected QBO company's realm ID.
+
+Invoice Create, Update, Emailed, and Void events refresh status from QBO. Payment
+Create, Update, and Void events fetch each linked invoice's current balance; a
+partial payment does not mark the invoice paid. Zero balances become paid, voided
+invoices become void, and open balances become sent or draft according to QBO's
+email status. Reopened balances can clear a paid status; locally voided invoices
+stay void. Repeated status updates do not change the record again.
+
+QBO or database failures return HTTP 503 so Intuit can retry. Processing currently
+runs within the request, without a durable background queue. These webhooks update
+status only; **Sync now** pulls invoice content changes. No events import QBO-only
+invoices or reassign projects or clients.
+
+## Manually syncing invoices
+
+Admins can select **Sync now** on the Invoices page to pull existing linked
+invoices from QuickBooks. This refreshes invoice numbers, line items, notes, due
+dates, and sent/paid/void status. Totals remain the sum of line amounts before tax,
+consistent with Dashboard-created invoices. Project associations and billing
+periods stay fixed. Unlinked drafts and QBO-only invoices are not imported.
+
+This action never writes to QuickBooks. Each local invoice updates in a transaction;
+customer mismatches, unsupported QBO line types, or concurrent local edits leave
+that invoice unchanged and appear in the sync results. Other invoices continue.
+The button runs on demand; it does not enable scheduled syncing or webhooks.
+
 ## Editing linked invoices
 
 The invoice editor has one **Save** action. For linked invoices, review the current

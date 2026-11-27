@@ -3,24 +3,6 @@ import { Pool } from "pg";
 import { createHmac, timingSafeEqual } from "crypto";
 import { DATABASE_POOL } from "../db/database.module";
 
-// ── QBO webhook payload shapes ────────────────────────────────────────────────
-
-interface QboEventNotification {
-  realmId: string;
-  dataChangeEvent: {
-    entities: Array<{
-      name: string; // "Invoice", "Payment", etc.
-      id: string;
-      operation: string; // "Create" | "Update" | "Delete" | "Merge" | "Void"
-      lastUpdated: string;
-    }>;
-  };
-}
-
-interface QboWebhookPayload {
-  eventNotifications: QboEventNotification[];
-}
-
 @Injectable()
 export class WebhooksService {
   private readonly logger = new Logger(WebhooksService.name);
@@ -53,95 +35,13 @@ export class WebhooksService {
     }
   }
 
-  async handlePayload(payload: QboWebhookPayload): Promise<void> {
-    for (const notification of payload.eventNotifications) {
-      for (const entity of notification.dataChangeEvent.entities) {
-        this.logger.debug(
-          `QBO event: ${entity.operation} ${entity.name} #${entity.id} (realm ${notification.realmId})`,
-        );
-        if (entity.name === "Invoice" && entity.operation === "Update") {
-          await this.handleInvoiceUpdate(entity.id);
-        } else if (
-          entity.name === "Payment" &&
-          (entity.operation === "Create" || entity.operation === "Update")
-        ) {
-          await this.handlePaymentEvent(entity.id, notification.realmId);
-        }
-      }
-    }
-  }
-
-  /**
-   * When QBO fires an Invoice Update, check its EmailStatus.
-   * If EmailSent → mark our invoice as 'sent'.
-   */
-  private async handleInvoiceUpdate(qboInvoiceId: string): Promise<void> {
-    // We don't have a QBO client here — just update by qbo_invoice_id if we
-    // receive the status change. For EmailSent we rely on the Payment path for
-    // 'paid'. For 'sent' we update optimistically when QBO signals any update
-    // to an invoice that is still in draft status — the frontend can also
-    // manually update status later. The full status-from-QBO-field approach
-    // requires a QBO API read; see handleInvoiceUpdateWithDetails() below.
-    const { rows } = await this.pool.query(
-      `SELECT id, status FROM invoices WHERE qbo_invoice_id = $1`,
-      [qboInvoiceId],
+  /** Apply the latest QBO status, including payments that were reversed. */
+  async updateInvoiceStatus(qboInvoiceId: string, status: "draft" | "sent" | "paid" | "void"): Promise<void> {
+    await this.pool.query(
+      `UPDATE invoices SET status = $2, updated_at = NOW()
+       WHERE qbo_invoice_id = $1 AND status IS DISTINCT FROM $2
+         AND (status <> 'void' OR $2 = 'void')`,
+      [qboInvoiceId, status],
     );
-    if (!rows[0]) return;
-
-    // Only transition draft → sent (not backwards). The real email-sent check
-    // happens in handleInvoiceUpdateWithDetails when called by the controller
-    // with the fetched QBO invoice data.
-    this.logger.log(
-      `Invoice #${rows[0].id} updated in QBO (status: ${rows[0].status})`,
-    );
-  }
-
-  /**
-   * Mark invoice as 'sent' by QBO invoice ID.
-   * Called by the controller after it fetches the QBO invoice and confirms
-   * EmailStatus === "EmailSent".
-   */
-  async markInvoiceSent(qboInvoiceId: string): Promise<void> {
-    const { rowCount } = await this.pool.query(
-      `UPDATE invoices
-          SET status = 'sent', updated_at = NOW()
-        WHERE qbo_invoice_id = $1
-          AND status = 'draft'`,
-      [qboInvoiceId],
-    );
-    if (rowCount && rowCount > 0) {
-      this.logger.log(`Invoice qbo#${qboInvoiceId} marked as sent`);
-    }
-  }
-
-  /**
-   * Mark invoice as 'paid' by QBO invoice ID.
-   */
-  async markInvoicePaid(qboInvoiceId: string): Promise<void> {
-    const { rowCount } = await this.pool.query(
-      `UPDATE invoices
-          SET status = 'paid', updated_at = NOW()
-        WHERE qbo_invoice_id = $1
-          AND status IN ('draft', 'sent')`,
-      [qboInvoiceId],
-    );
-    if (rowCount && rowCount > 0) {
-      this.logger.log(`Invoice qbo#${qboInvoiceId} marked as paid`);
-    }
-  }
-
-  /**
-   * A Payment event means money was received. QBO Payment objects have a
-   * Line array with LinkedTxn entries pointing at the paid invoice(s).
-   * We don't have a QBO client here, so the controller fetches the Payment
-   * from QBO and calls markInvoicePaid() for each linked invoice.
-   */
-  private async handlePaymentEvent(
-    _qboPaymentId: string,
-    _realmId: string,
-  ): Promise<void> {
-    // Intentionally a no-op here — the controller fetches the Payment object
-    // from QBO (needs auth token) and calls markInvoicePaid() directly.
-    // This method is kept as a hook for future direct-DB payment logging.
   }
 }

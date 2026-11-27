@@ -456,6 +456,69 @@ export class InvoicesService {
     return this.findById(invoiceId);
   }
 
+  async syncFromQuickbooks() {
+    if (!await this.qbo.getConnection()) throw new BadRequestException("Connect QuickBooks before syncing invoices.");
+    const { rows: invoices } = await this.pool.query(
+      `SELECT i.id, i.qbo_invoice_id, i.updated_at::text AS sync_version, i.period_start, i.period_end,
+              p.name AS project_name, p.code AS project_code, c.qbo_customer_id
+       FROM invoices i JOIN projects p ON p.id = i.project_id
+       JOIN clients c ON c.id = p.client_id WHERE i.qbo_invoice_id IS NOT NULL
+       ORDER BY i.created_at`,
+    );
+    const result = { synced: 0, failed: [] as Array<{ id: string; message: string }> };
+    for (const invoice of invoices) {
+      try {
+        const remote = await this.qbo.getInvoiceForSync(invoice.qbo_invoice_id);
+        if (remote.customerRef !== invoice.qbo_customer_id) {
+          throw new ConflictException("The QuickBooks customer no longer matches this project's client.");
+        }
+        const db = await this.pool.connect();
+        try {
+          await db.query("BEGIN");
+          const { rows: current } = await db.query(
+            "SELECT id FROM invoices WHERE id = $1 AND updated_at = $2 FOR UPDATE",
+            [invoice.id, invoice.sync_version],
+          );
+          if (!current[0]) throw new ConflictException("This invoice changed during sync. Try syncing again.");
+          const { rows: previous } = await db.query(
+            "SELECT type, description FROM invoice_line_items WHERE invoice_id = $1 ORDER BY sort_order", [invoice.id],
+          );
+          const prefix = `${invoice.project_code ? `[${invoice.project_code}] ` : ""}${invoice.project_name}: `;
+          const suffix = ` (${this.formatInvoicePeriodDate(String(invoice.period_start).slice(0, 10))} - ${this.formatInvoicePeriodDate(String(invoice.period_end).slice(0, 10))})`;
+          const items = remote.lineItems.map((line) => {
+            // Remove only our own export wrapper so the next save does not duplicate it.
+            const description = line.description.startsWith(prefix) && line.description.endsWith(suffix)
+              ? line.description.slice(prefix.length, -suffix.length) : line.description;
+            const original = previous.find((item) => item.description === description);
+            return { ...line, description, type: line.expense ? "expense" : original?.type ?? (line.quantity < 0 || line.unitCents < 0 ? "fee" : "time") };
+          });
+          await db.query(
+            `UPDATE invoices SET qbo_invoice_number = $2, notes = $3, due_date = $4,
+             status = $5, total_cents = $6, updated_at = NOW() WHERE id = $1`,
+            [invoice.id, remote.number, remote.notes, remote.dueDate, remote.status,
+              items.reduce((sum, item) => sum + item.totalCents, 0)],
+          );
+          await db.query("DELETE FROM invoice_line_items WHERE invoice_id = $1", [invoice.id]);
+          for (const [index, item] of items.entries()) {
+            await db.query(
+              `INSERT INTO invoice_line_items (id, invoice_id, type, description, quantity, unit_cents, total_cents, sort_order)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+              [uuid(), invoice.id, item.type, item.description, item.quantity, item.unitCents, item.totalCents, index],
+            );
+          }
+          await db.query("COMMIT");
+          result.synced++;
+        } catch (error) {
+          await db.query("ROLLBACK");
+          throw error;
+        } finally { db.release(); }
+      } catch (error) {
+        result.failed.push({ id: invoice.id, message: error instanceof Error ? error.message : "Invoice sync failed." });
+      }
+    }
+    return result;
+  }
+
   async getQuickbooksSnapshot(id: string) {
     const { rows } = await this.pool.query("SELECT qbo_invoice_id FROM invoices WHERE id = $1", [id]);
     if (!rows[0]) throw new NotFoundException("Invoice not found");

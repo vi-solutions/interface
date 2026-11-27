@@ -18,7 +18,7 @@ import { useRequireAuth } from "@/lib/use-require-auth";
 import { AppShell } from "@/components/app-shell";
 import { InvoiceContributionTool } from "@/components/invoice-contribution-tool";
 import { InvoiceRoundingSummaryPanel } from "@/components/invoice-rounding-summary";
-import { PageHeader, Button, Card, Badge, ErrorAlert } from "@/components/ui";
+import { PageHeader, Button, Card, ErrorAlert } from "@/components/ui";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -41,20 +41,16 @@ function formatMoney(cents: number) {
   });
 }
 
-function statusColor(
-  status: string,
-): "gray" | "blue" | "emerald" | "amber" | "red" {
+function statusTextClass(status: string): string {
   switch (status) {
-    case "draft":
-      return "gray";
     case "sent":
-      return "blue";
+      return "text-blue-700 dark:text-blue-300";
     case "paid":
-      return "emerald";
+      return "text-emerald-700 dark:text-emerald-300";
     case "void":
-      return "red";
+      return "text-red-700 dark:text-red-300";
     default:
-      return "gray";
+      return "text-gray-600 dark:text-gray-300";
   }
 }
 
@@ -220,9 +216,9 @@ export default function InvoiceDetailPage() {
               title={invoice.qboInvoiceNumber ? `Invoice #${invoice.qboInvoiceNumber}` : invoice.project.name}
               subtitle={`${invoice.qboInvoiceNumber ? `${invoice.project.name} · ` : ""}${formatDate(invoice.periodStart)} – ${formatDate(invoice.periodEnd)}`}
             >
-              <Badge color={statusColor(invoice.status)}>
+              <span className={`text-lg font-semibold capitalize ${statusTextClass(invoice.status)}`}>
                 {invoice.status}
-              </Badge>
+              </span>
               {invoice.status !== "void" && (
                 <>
                   {!editing && !confirmVoid && (
