@@ -29,11 +29,12 @@ import type {
   CreateProjectUserRateDto,
 } from "@interface/shared";
 import { api } from "@/lib/api";
-import { toDateInputValue } from "@/lib/dates";
+import { toDateInputValue, formatDateString } from "@/lib/dates";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
 import { AppShell } from "@/components/app-shell";
+import { MilestoneStatus } from "@/components/milestone-status";
 import {
   PageHeader,
   FormField,
@@ -72,6 +73,8 @@ export default function EditProjectPage() {
     "none",
   );
   const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const nextMilestoneId = milestones.find((milestone) => !milestone.completedAt)?.id;
+  const previousMilestoneId = milestones.filter((milestone) => milestone.completedAt).at(-1)?.id;
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
   const [savingMilestone, setSavingMilestone] = useState(false);
   const [editingMilestoneId, setEditingMilestoneId] = useState<string | null>(
@@ -274,7 +277,7 @@ export default function EditProjectPage() {
 
   return (
     <AppShell>
-      <div className="max-w-4xl mx-auto p-8">
+      <div className="max-w-4xl mx-auto md:p-8">
         <div className="mb-6">
           <Link
             href={`/projects/${id}`}
@@ -744,7 +747,7 @@ export default function EditProjectPage() {
                                 setEditingExpenseNameId(null);
                                 setEditingExpenseName("");
                               }}
-                              className="w-full max-w-xs rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              className="w-full max-w-xs rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 py-1 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             />
                           ) : (
                             <button
@@ -938,7 +941,7 @@ export default function EditProjectPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium mb-1">Date</label>
+                  <label className="block text-sm font-medium mb-1">Due date</label>
                   <input
                     name="date"
                     type="date"
@@ -962,17 +965,21 @@ export default function EditProjectPage() {
                 No milestones configured for this project.
               </p>
             ) : milestones.length > 0 ? (
-              <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-                <table className="w-full text-sm">
+              <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-x-auto">
+                <table className="w-full min-w-[42rem] table-fixed text-sm">
                   <thead>
                     <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
                       <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
                         Name
                       </th>
-                      <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                        Date
+                      <th scope="col" className="w-36 whitespace-nowrap text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                        Due date
                       </th>
-                      <th className="px-4 py-2.5">
+                      <th scope="col" className="w-36 whitespace-nowrap text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                        Completed date
+                      </th>
+                      <th scope="col" className="w-36 px-4 py-2.5"><span className="sr-only">Completion</span></th>
+                      <th className="w-24 px-4 py-2.5">
                         <span className="sr-only">Actions</span>
                       </th>
                     </tr>
@@ -983,7 +990,7 @@ export default function EditProjectPage() {
                         key={ms.id}
                         className="border-b border-gray-100 dark:border-gray-700/50 last:border-0"
                       >
-                        <td className="px-4 py-2.5 font-medium">
+                        <td className="break-words px-4 py-2.5 font-medium">
                           {editingMilestoneId === ms.id ? (
                             <input
                               autoFocus
@@ -1001,7 +1008,7 @@ export default function EditProjectPage() {
                             ms.name
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-gray-600 dark:text-gray-300">
+                        <td className="whitespace-nowrap px-4 py-2.5 text-left tabular-nums text-gray-600 dark:text-gray-300">
                           {editingMilestoneId === ms.id ? (
                             <input
                               type="date"
@@ -1013,13 +1020,29 @@ export default function EditProjectPage() {
                                 if (e.key === "Escape")
                                   setEditingMilestoneId(null);
                               }}
-                              className="rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              className="min-w-0 w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             />
                           ) : ms.date ? (
-                            new Date(ms.date).toLocaleDateString("en-CA")
+                            formatDateString(ms.date, undefined, "en-CA")
                           ) : (
                             <span className="text-gray-400">—</span>
                           )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-2.5 text-left tabular-nums text-gray-600 dark:text-gray-300">
+                          {ms.completedAt ? (
+                            <time dateTime={ms.completedAt}>{new Date(ms.completedAt).toLocaleDateString("en-CA")}</time>
+                          ) : (
+                            <span className="text-gray-400">—</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <MilestoneStatus
+                            milestone={ms}
+                            canComplete={nextMilestoneId === ms.id}
+                            canReopen={previousMilestoneId === ms.id}
+                            canManage={Boolean(user?.isAdmin)}
+                            onChange={(updated) => setMilestones((items) => items.map((item) => item.id === updated.id ? updated : item))}
+                          />
                         </td>
                         <td className="px-4 py-2.5 text-right">
                           <div className="flex items-center justify-end gap-2">
@@ -1118,9 +1141,9 @@ export default function EditProjectPage() {
 
         {/* ── Tasks ──────────────────────────────────────── */}
         {project && (
-          <section className="mt-10">
+          <section id="project-tasks" className="mt-10 scroll-mt-6">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Tasks</h2>
+              <h2 className="text-lg font-semibold">Project Tasks</h2>
               <button
                 onClick={() => {
                   setShowTaskForm((v) => !v);
@@ -1130,7 +1153,7 @@ export default function EditProjectPage() {
                 }}
                 className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors"
               >
-                {showTaskForm ? "Cancel" : "+ Add Task"}
+                {showTaskForm ? "Cancel" : "+ Add Project Task"}
               </button>
             </div>
 
@@ -1148,7 +1171,7 @@ export default function EditProjectPage() {
                     : null;
                   if (totalBudget != null && allocated > totalBudget) {
                     addToast(
-                      "Per-person budgets exceed the total task budget",
+                      "Per-person budgets exceed the total project task budget",
                       "error",
                     );
                     return;
@@ -1186,7 +1209,7 @@ export default function EditProjectPage() {
                           }),
                         ),
                     );
-                    addToast("Task added");
+                    addToast("Project task added");
                     setShowTaskForm(false);
                     setNewTaskUserBudgets([]);
                     setNewTaskBudgetHours("");
@@ -1194,7 +1217,7 @@ export default function EditProjectPage() {
                     loadTasks();
                   } catch (err) {
                     addToast(
-                      err instanceof Error ? err.message : "Failed to add task",
+                      err instanceof Error ? err.message : "Failed to add project task",
                       "error",
                     );
                   } finally {
@@ -1373,7 +1396,7 @@ export default function EditProjectPage() {
                     disabled={savingTask}
                     className="rounded-lg bg-emerald-600 px-6 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
                   >
-                    {savingTask ? "Adding…" : "Add Task"}
+                    {savingTask ? "Adding…" : "Add Project Task"}
                   </button>
                 </div>
               </form>
@@ -1381,7 +1404,7 @@ export default function EditProjectPage() {
 
             {tasks.length === 0 && !showTaskForm ? (
               <p className="text-gray-500 dark:text-gray-400 text-sm">
-                No tasks configured for this project.
+                No project tasks configured.
               </p>
             ) : tasks.length > 0 ? (
               <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
@@ -1540,7 +1563,7 @@ export default function EditProjectPage() {
                                         loadTasks();
                                       } catch {
                                         addToast(
-                                          "Failed to save task",
+                                          "Failed to save project task",
                                           "error",
                                         );
                                       } finally {
@@ -1579,7 +1602,7 @@ export default function EditProjectPage() {
                                       );
                                     }}
                                     className="text-gray-400 hover:text-emerald-600 transition-colors"
-                                    aria-label="Edit task"
+                                    aria-label="Edit project task"
                                   >
                                     <svg
                                       xmlns="http://www.w3.org/2000/svg"
@@ -1596,17 +1619,17 @@ export default function EditProjectPage() {
                                         await api(`/tasks/${t.id}`, {
                                           method: "DELETE",
                                         });
-                                        addToast("Task removed");
+                                        addToast("Project task removed");
                                         loadTasks();
                                       } catch {
                                         addToast(
-                                          "Failed to remove task",
+                                          "Failed to remove project task",
                                           "error",
                                         );
                                       }
                                     }}
                                     className="text-gray-400 hover:text-red-500 transition-colors"
-                                    aria-label="Remove task"
+                                    aria-label="Remove project task"
                                   >
                                     <svg
                                       xmlns="http://www.w3.org/2000/svg"

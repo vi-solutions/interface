@@ -61,7 +61,7 @@ export class TasksService {
        GROUP BY t.id`,
       [id],
     );
-    if (!rows[0]) throw new NotFoundException("Task not found");
+    if (!rows[0]) throw new NotFoundException("Project task not found");
     return rows[0];
   }
 
@@ -112,7 +112,7 @@ export class TasksService {
     const result = await this.pool.query("DELETE FROM tasks WHERE id = $1", [
       id,
     ]);
-    if (result.rowCount === 0) throw new NotFoundException("Task not found");
+    if (result.rowCount === 0) throw new NotFoundException("Project task not found");
   }
 
   // ── Per-employee budgets ────────────────────────────────────────────────
@@ -142,7 +142,7 @@ export class TasksService {
        FROM task_user_budgets WHERE id = $1`,
       [id],
     );
-    if (!rows[0]) throw new NotFoundException("Task user budget not found");
+    if (!rows[0]) throw new NotFoundException("Project task user budget not found");
     return rows[0];
   }
 
@@ -175,7 +175,7 @@ export class TasksService {
                  created_at AS "createdAt", updated_at AS "updatedAt"`,
       [id, dto.budgetHours ?? null],
     );
-    if (!rows[0]) throw new NotFoundException("Task user budget not found");
+    if (!rows[0]) throw new NotFoundException("Project task user budget not found");
     return rows[0];
   }
 
@@ -185,6 +185,6 @@ export class TasksService {
       [id],
     );
     if (result.rowCount === 0)
-      throw new NotFoundException("Task user budget not found");
+      throw new NotFoundException("Project task user budget not found");
   }
 }

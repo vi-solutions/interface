@@ -33,17 +33,17 @@ function ToastItem({
   return (
     <div
       role="status"
-      className={`pointer-events-auto flex items-center gap-3 rounded-lg px-4 py-3 shadow-lg text-sm font-medium transition-all duration-200 ${
+      className={`pointer-events-auto flex min-w-0 items-center gap-3 rounded-lg px-4 py-3 shadow-lg text-sm font-medium transition-all duration-200 ${
         visible ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0"
       } ${variantStyles[toast.variant]}`}
     >
       {toast.variant === "success" && <CheckIcon />}
       {toast.variant === "error" && <XCircleIcon />}
       {toast.variant === "info" && <InfoIcon />}
-      <span className="flex-1">{toast.message}</span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{toast.message}</span>
       <button
         onClick={handleDismiss}
-        className="ml-2 rounded p-0.5 opacity-70 hover:opacity-100 transition-opacity"
+        className="ml-2 flex h-8 w-8 shrink-0 items-center justify-center rounded opacity-70 hover:opacity-100 transition-opacity"
         aria-label="Dismiss"
       >
         <XIcon />
@@ -58,7 +58,7 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full">
+    <div className="pointer-events-none fixed inset-x-2 top-4 z-50 mx-auto flex w-auto max-w-sm flex-col gap-2 md:left-auto md:right-4 md:mx-0 md:w-full">
       {toasts.map((toast) => (
         <ToastItem
           key={toast.id}

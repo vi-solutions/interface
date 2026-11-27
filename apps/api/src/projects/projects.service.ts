@@ -10,6 +10,8 @@ import type {
   Project,
   ProjectWithClient,
   ProjectFinancialSummary,
+  ProjectHoursSummary,
+  ProjectBudgetSummary,
   CreateProjectDto,
   UpdateProjectDto,
 } from "@interface/shared";
@@ -202,6 +204,47 @@ export class ProjectsService {
         "Project not found, not archived, or its client is still archived",
       );
     }
+  }
+
+  async findHoursSummaries(userId: string | null): Promise<ProjectHoursSummary[]> {
+    const summaries = await this.findBudgetSummaries(userId, false);
+    return summaries.map(({ id, name, code, client, budgetHours, usedHours, remainingHours }) => ({
+      id, name, code, client, budgetHours: budgetHours!, usedHours, remainingHours: remainingHours!,
+    }));
+  }
+
+  async findBudgetSummaries(userId: string | null, includeFinancials: boolean): Promise<ProjectBudgetSummary[]> {
+    const { rows } = await this.pool.query<ProjectBudgetSummary>(
+      `WITH summaries AS (
+         SELECT p.id, p.name, p.code,
+                json_build_object('id', c.id, 'name', c.name) AS client,
+                p.budget_hours::float8 AS "budgetHours",
+                COALESCE(SUM(te.hours) FILTER (WHERE COALESCE(t.counts_toward_budget, TRUE)), 0)::float8 AS "usedHours",
+                (p.budget_hours - COALESCE(SUM(te.hours) FILTER (WHERE COALESCE(t.counts_toward_budget, TRUE)), 0))::float8 AS "remainingHours",
+                CASE WHEN $2::boolean THEN p.budget_cents::float8 ELSE NULL END AS "budgetCents",
+                CASE WHEN $2::boolean THEN ROUND(COALESCE(SUM(
+                  CASE WHEN te.billable AND COALESCE(t.counts_toward_budget, TRUE)
+                    THEN te.hours * COALESCE(pur.hourly_rate_cents, u.rate_cents, 0)
+                    ELSE 0 END
+                ), 0))::float8 ELSE NULL END AS "budgetUsedCents"
+         FROM projects p
+         JOIN clients c ON c.id = p.client_id
+         LEFT JOIN time_entries te ON te.project_id = p.id
+         LEFT JOIN tasks t ON t.id = te.task_id
+         LEFT JOIN users u ON u.id = te.user_id
+         LEFT JOIN project_user_rates pur ON pur.project_id = p.id AND pur.user_id = te.user_id
+         WHERE p.status = 'active' AND c.archived_at IS NULL
+           AND (p.budget_hours IS NOT NULL OR ($2::boolean AND p.budget_cents IS NOT NULL))
+           AND ($1::uuid IS NULL OR p.project_manager_id = $1
+                OR EXISTS (SELECT 1 FROM project_user_rates assigned WHERE assigned.project_id = p.id AND assigned.user_id = $1))
+         GROUP BY p.id, c.id
+       )
+       SELECT *, ("budgetCents" - "budgetUsedCents") AS "remainingCents" FROM summaries
+       ORDER BY CASE WHEN "remainingHours" < 0 OR "budgetUsedCents" > "budgetCents" THEN 0 ELSE 1 END,
+                "remainingHours" NULLS LAST, name, id`,
+      [userId, includeFinancials],
+    );
+    return rows;
   }
 
   async findFinancialSummaries(): Promise<ProjectFinancialSummary[]> {

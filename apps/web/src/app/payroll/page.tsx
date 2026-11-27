@@ -179,7 +179,7 @@ function exportDetailedCsv(
   periodEnd: string,
 ) {
   const rows: Array<Array<string | number>> = [
-    ["Employee", "Date", "Project", "Task", "Hours", "Billable", "Notes"],
+    ["Employee", "Date", "Project", "Project Task", "Hours", "Billable", "Notes"],
   ];
   const sorted = [...entries].sort(
     (a, b) =>
@@ -193,7 +193,7 @@ function exportDetailedCsv(
       entry.user.name,
       entry.date,
       entry.project.name,
-      entry.task?.name ?? "No task",
+      entry.task?.name ?? "No project task",
       Number(entry.hours).toFixed(2),
       entry.billable ? "Yes" : "No",
       entry.description ?? "",
@@ -297,7 +297,7 @@ export default function PayrollPage() {
 
   return (
     <AppShell>
-      <div className="max-w-4xl mx-auto p-8">
+      <div className="max-w-4xl mx-auto md:p-8">
         <PageHeader title="Payroll" subtitle="View hours by pay period" />
 
         <Card className="mb-6">
@@ -462,7 +462,7 @@ export default function PayrollPage() {
                                   Project
                                 </th>
                                 <th className="py-2 pr-3 text-left font-medium">
-                                  Task
+                                  Project Task
                                 </th>
                                 <th className="py-2 pr-3 text-left font-medium">
                                   Notes

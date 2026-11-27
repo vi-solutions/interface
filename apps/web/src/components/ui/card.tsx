@@ -9,7 +9,7 @@ interface CardProps {
 export function Card({ children, className = "", padding = true }: CardProps) {
   return (
     <div
-      className={`rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 ${padding ? "p-6" : ""} ${className}`}
+      className={`rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 ${padding ? "p-4 sm:p-6" : ""} ${className}`}
     >
       {children}
     </div>

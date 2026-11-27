@@ -1,14 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import type { ProjectStatus, ProjectWithClient } from "@interface/shared";
 import { formatDateString } from "@/lib/dates";
-import { Badge, EmptyState, Select } from "@/components/ui";
+import { Badge, EmptyState } from "@/components/ui";
 
 type SortBy = "name" | "code" | "client" | "projectManager" | "status" | "createdAt";
 type SortDirection = "asc" | "desc";
-type StatusFilter = "all" | ProjectStatus;
 
 const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
   draft: "Draft",
@@ -32,6 +31,7 @@ interface ProjectTableProps {
   framed?: boolean;
   maxRows?: number;
   showStatusFilter?: boolean;
+  showArchivedStatus?: boolean;
 }
 
 export function ProjectTable({
@@ -40,22 +40,51 @@ export function ProjectTable({
   framed = true,
   maxRows,
   showStatusFilter = false,
+  showArchivedStatus = true,
 }: ProjectTableProps) {
   const [sortBy, setSortBy] = useState<SortBy>("createdAt");
   const [sortDirection, setSortDirection] = useState<SortDirection>("desc");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [selectedStatuses, setSelectedStatuses] = useState<Set<ProjectStatus>>(
+    () => new Set(PROJECT_STATUS_ORDER.filter((status) => !showStatusFilter || status !== "completed")),
+  );
+  const [statusOpen, setStatusOpen] = useState(false);
+  const statusControl = useRef<HTMLDivElement>(null);
+  const statusButton = useRef<HTMLButtonElement>(null);
+  const statusPanelId = useId();
+  const availableStatuses = PROJECT_STATUS_ORDER.filter((status) => showArchivedStatus || status !== "archived");
+  const selectedStatusCount = availableStatuses.filter((status) => selectedStatuses.has(status)).length;
+
+  useEffect(() => {
+    if (!statusOpen) return;
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !statusControl.current?.contains(event.target)) setStatusOpen(false);
+    }
+    function dismissEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setStatusOpen(false);
+        statusButton.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape);
+    };
+  }, [statusOpen]);
   const [search, setSearch] = useState("");
 
   const query = search.trim().toLowerCase();
 
   const filteredProjects = projects
     .filter(
-      (project) => project.status === statusFilter || statusFilter === "all",
+      (project) => selectedStatuses.has(project.status),
     )
     .filter((project) => {
       if (!query) return true;
       return (
         project.name.toLowerCase().includes(query) ||
+        (project.code ?? "").toLowerCase().includes(query) ||
         project.client.name.toLowerCase().includes(query) ||
         (project.projectManager?.name ?? "").toLowerCase().includes(query)
       );
@@ -108,29 +137,62 @@ export function ProjectTable({
 
   return (
     <div>
-      <div className="flex flex-wrap items-end">
-        <div className="flex-1 min-w-48 mb-2">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="flex-1 min-w-48">
           <input
             type="search"
+            aria-label="Search projects"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search projects, clients, PMs…"
+            placeholder="Search projects, codes, clients, PMs…"
             className="w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
           />
         </div>
         {showStatusFilter && (
-          <div className="w-44">
-            <Select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+          <div className="relative" ref={statusControl}>
+            <button
+              ref={statusButton}
+              type="button"
+              aria-label="Filter project status"
+              aria-expanded={statusOpen}
+              aria-controls={statusPanelId}
+              onClick={() => setStatusOpen((open) => !open)}
+              className="flex items-center gap-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
             >
-              <option value="all">All statuses</option>
-              {PROJECT_STATUS_ORDER.map((status) => (
-                <option key={status} value={status}>
-                  {PROJECT_STATUS_LABELS[status]}
-                </option>
-              ))}
-            </Select>
+              Status ({selectedStatusCount}/{availableStatuses.length})
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4">
+                <path d="m5 7.5 5 5 5-5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            {statusOpen && (
+              <div id={statusPanelId} className="absolute right-0 z-30 mt-2 w-56 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 shadow-lg">
+                <div className="mb-1 flex justify-between gap-3 border-b border-gray-100 dark:border-gray-700 px-2 pb-2 text-xs">
+                  <button type="button" onClick={() => setSelectedStatuses(new Set(availableStatuses))} className="font-medium text-emerald-600 dark:text-emerald-400 hover:underline">Select all</button>
+                  <button type="button" onClick={() => setSelectedStatuses(new Set())} className="text-gray-500 dark:text-gray-400 hover:underline">Clear</button>
+                </div>
+                <fieldset>
+                  <legend className="sr-only">Project statuses</legend>
+                  {availableStatuses.map((status) => (
+                    <label key={status} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-gray-50 dark:hover:bg-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={selectedStatuses.has(status)}
+                        onChange={(event) => {
+                          const checked = event.target.checked;
+                          setSelectedStatuses((previous) => {
+                            const next = new Set(previous);
+                            if (checked) next.add(status); else next.delete(status);
+                            return next;
+                          });
+                        }}
+                        className="accent-emerald-600"
+                      />
+                      {PROJECT_STATUS_LABELS[status]}
+                    </label>
+                  ))}
+                </fieldset>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -138,9 +200,10 @@ export function ProjectTable({
       {visibleProjects.length === 0 ? (
         <EmptyState
           message={
-            query
-              ? "No projects match your search."
-              : "No projects match this status."
+            selectedStatusCount === 0
+              ? "Select at least one status to show projects."
+              : query ? "No projects match your search and selected statuses."
+                : "No projects match the selected statuses."
           }
         />
       ) : (
@@ -202,12 +265,12 @@ export function ProjectTable({
               {visibleProjects.map((project) => (
                 <tr
                   key={project.id}
-                  className="border-b border-gray-100 dark:border-gray-700/50 last:border-0 hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
+                  className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0 hover:bg-gray-50 dark:hover:bg-gray-700/30 focus-within:bg-gray-50 dark:focus-within:bg-gray-700/30 transition-colors"
                 >
                   <td className="px-4 py-3">
                     <Link
                       href={`/projects/${project.id}`}
-                      className="font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+                      className="row-link font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
                     >
                       {project.name}
                     </Link>

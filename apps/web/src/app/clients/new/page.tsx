@@ -61,7 +61,7 @@ export default function NewClientPage() {
 
   return (
     <AppShell>
-      <div className="max-w-2xl mx-auto p-8">
+      <div className="max-w-2xl mx-auto md:p-8">
         <PageHeader title="New Client" />
 
         {error && <ErrorAlert message={error} />}

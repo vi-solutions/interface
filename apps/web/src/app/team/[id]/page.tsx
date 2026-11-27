@@ -97,7 +97,7 @@ export default function EditUserPage() {
 
   return (
     <AppShell>
-      <div className="max-w-2xl mx-auto p-8">
+      <div className="max-w-2xl mx-auto md:p-8">
         <div className="mb-6">
           <Link
             href="/team"

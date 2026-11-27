@@ -20,6 +20,8 @@ export interface Invoice {
   periodEnd: string;
   status: InvoiceStatus;
   qboInvoiceId: string | null;
+  /** Customer-facing QuickBooks DocNumber, separate from its internal ID. */
+  qboInvoiceNumber: string | null;
   notes: string | null;
   dueDate: string | null;
   totalCents: number;
@@ -71,8 +73,11 @@ export interface CreateInvoiceDto {
   lineItems: InvoiceLineItemDto[];
 }
 
-/** Editable invoice fields. Project and billing period remain fixed after creation. */
+/** Billing period and QBO identity remain fixed after creation. */
 export interface UpdateInvoiceDto {
+  projectId?: string;
+  saveMode?: "dashboard" | "quickbooks";
+  qboSyncToken?: string;
   notes?: string;
   dueDate?: string;
   lineItems: InvoiceLineItemDto[];
@@ -87,4 +92,15 @@ export interface InvoicePreview {
   lineItems: InvoiceLineItemDto[];
   totalCents: number;
   roundingSummary: InvoiceRoundingSummary;
+}
+
+/** Read-only QBO version shown before explicitly overwriting an invoice. */
+export interface QboInvoiceEditSnapshot {
+  syncToken: string;
+  customerRef: string;
+  invoiceNumber: string | null;
+  dueDate: string | null;
+  notes: string | null;
+  lineItems: Array<{ description: string; quantity: number; unitCents: number; totalCents: number }>;
+  canUpdate: boolean;
 }

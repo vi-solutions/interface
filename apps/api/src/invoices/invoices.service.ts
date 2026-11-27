@@ -1,8 +1,10 @@
 import {
   Injectable,
+  Logger,
   Inject,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from "@nestjs/common";
 import { Pool } from "pg";
 import { v4 as uuid } from "uuid";
@@ -22,6 +24,7 @@ import type {
 
 @Injectable()
 export class InvoicesService {
+  private readonly logger = new Logger(InvoicesService.name);
   constructor(
     @Inject(DATABASE_POOL) private readonly pool: Pool,
     private readonly qbo: QuickbooksService,
@@ -30,6 +33,36 @@ export class InvoicesService {
   private roundUpToHalfHour(hours: number): number {
     if (hours <= 0) return 0;
     return Math.ceil((hours - Number.EPSILON) * 2) / 2;
+  }
+
+  private normalizeLineItems(items: InvoiceLineItemDto[], roundTime = true): InvoiceLineItemDto[] {
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new BadRequestException("An invoice must have at least one line item.");
+    }
+    return items.map((item) => {
+      const quantity = Number(item?.quantity);
+      const unitCents = Number(item?.unitCents);
+      if (
+        !item ||
+        !["time", "expense", "fee"].includes(item.type) ||
+        typeof item.description !== "string" ||
+        !item.description.trim() ||
+        !Number.isFinite(quantity) ||
+        quantity === 0 ||
+        !Number.isSafeInteger(unitCents)
+      ) {
+        throw new BadRequestException("Invoice line items are invalid.");
+      }
+      return {
+        ...item,
+        description: item.description.trim(),
+        // Contributions must retain their exact quantity, without time rounding.
+        quantity: roundTime && item.type === "time" && quantity > 0 && unitCents >= 0
+          ? this.roundUpToHalfHour(quantity)
+          : quantity,
+        unitCents,
+      };
+    });
   }
 
   private formatInvoicePeriodDate(value: string): string {
@@ -225,6 +258,34 @@ export class InvoicesService {
   /*  CRUD                                                               */
   /* ------------------------------------------------------------------ */
 
+  /** Refresh existing invoices too, while retaining cached numbers if QBO is unavailable. */
+  private async refreshInvoiceNumbers(invoices: Invoice[]): Promise<void> {
+    const linked = invoices.filter((invoice) => invoice.qboInvoiceId);
+    if (linked.length === 0) return;
+    try {
+      const numbers = await this.qbo.getInvoiceNumbers(
+        linked.map((invoice) => invoice.qboInvoiceId!),
+      );
+      const changed = linked.filter((invoice) =>
+        numbers.has(invoice.qboInvoiceId!) &&
+        invoice.qboInvoiceNumber !== numbers.get(invoice.qboInvoiceId!),
+      );
+      if (changed.length === 0) return;
+      await this.pool.query(
+        `UPDATE invoices i SET qbo_invoice_number = n.number
+         FROM unnest($1::uuid[], $2::text[]) AS n(id, number)
+         WHERE i.id = n.id`,
+        [changed.map((invoice) => invoice.id),
+         changed.map((invoice) => numbers.get(invoice.qboInvoiceId!))],
+      );
+      for (const invoice of changed) {
+        invoice.qboInvoiceNumber = numbers.get(invoice.qboInvoiceId!)!;
+      }
+    } catch {
+      this.logger.warn("Could not refresh QuickBooks invoice numbers; using cached numbers.");
+    }
+  }
+
   async findAll(projectId?: string): Promise<InvoiceListItem[]> {
     const params: unknown[] = [];
     const projectFilter = projectId
@@ -235,6 +296,7 @@ export class InvoicesService {
       `SELECT i.id, i.project_id AS "projectId",
               i.period_start AS "periodStart", i.period_end AS "periodEnd",
               i.status, i.qbo_invoice_id AS "qboInvoiceId",
+              i.qbo_invoice_number AS "qboInvoiceNumber",
               i.notes, i.due_date AS "dueDate",
               i.total_cents AS "totalCents",
               i.created_at AS "createdAt", i.updated_at AS "updatedAt",
@@ -245,6 +307,7 @@ export class InvoicesService {
        ORDER BY i.created_at DESC`,
       params,
     );
+    await this.refreshInvoiceNumbers(rows);
     return rows;
   }
 
@@ -253,6 +316,7 @@ export class InvoicesService {
       `SELECT i.id, i.project_id AS "projectId",
               i.period_start AS "periodStart", i.period_end AS "periodEnd",
               i.status, i.qbo_invoice_id AS "qboInvoiceId",
+              i.qbo_invoice_number AS "qboInvoiceNumber",
               i.notes, i.due_date AS "dueDate",
               i.total_cents AS "totalCents",
               i.created_at AS "createdAt", i.updated_at AS "updatedAt",
@@ -281,6 +345,7 @@ export class InvoicesService {
       rows[0].periodEnd,
     );
 
+    await this.refreshInvoiceNumbers(rows);
     return { ...rows[0], lineItems, roundingSummary };
   }
 
@@ -313,13 +378,7 @@ export class InvoicesService {
       );
     }
 
-    const lineItems = dto.lineItems.map((li) => ({
-      ...li,
-      quantity:
-        li.type === "time"
-          ? this.roundUpToHalfHour(Number(li.quantity))
-          : Number(li.quantity),
-    }));
+    const lineItems = this.normalizeLineItems(dto.lineItems);
 
     const totalCents = lineItems.reduce(
       (s, li) => s + Math.round(li.quantity * li.unitCents),
@@ -329,14 +388,16 @@ export class InvoicesService {
     // Push to QBO first — if it fails, don't save locally
     const conn = await this.qbo.getConnection();
     let qboInvoiceId: string | null = null;
+    let qboInvoiceNumber: string | null = null;
     if (conn) {
-      qboInvoiceId = await this.qbo.createInvoice({
+      const created = await this.qbo.createInvoice({
         customerRef,
         customerEmail: clientEmail ?? undefined,
         txnDate: dto.periodEnd,
         dueDate: dto.dueDate,
         memo: dto.notes ?? undefined,
         lineItems: lineItems.map((li) => ({
+          type: li.type,
           description: this.formatQboLineDescription({
             projectCode,
             projectName,
@@ -348,6 +409,8 @@ export class InvoicesService {
           unitCents: li.unitCents,
         })),
       });
+      qboInvoiceId = created.id;
+      qboInvoiceNumber = created.number;
     }
 
     // Persist
@@ -355,8 +418,8 @@ export class InvoicesService {
     await this.pool.query(
       `INSERT INTO invoices
          (id, project_id, period_start, period_end, status, qbo_invoice_id,
-          notes, due_date, total_cents)
-       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8)`,
+          notes, due_date, total_cents, qbo_invoice_number)
+       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9)`,
       [
         invoiceId,
         dto.projectId,
@@ -366,6 +429,7 @@ export class InvoicesService {
         dto.notes ?? null,
         dto.dueDate ?? null,
         totalCents,
+        qboInvoiceNumber,
       ],
     );
 
@@ -392,6 +456,13 @@ export class InvoicesService {
     return this.findById(invoiceId);
   }
 
+  async getQuickbooksSnapshot(id: string) {
+    const { rows } = await this.pool.query("SELECT qbo_invoice_id FROM invoices WHERE id = $1", [id]);
+    if (!rows[0]) throw new NotFoundException("Invoice not found");
+    if (!rows[0].qbo_invoice_id) throw new BadRequestException("Invoice is not linked to QuickBooks.");
+    return this.qbo.getInvoiceEditSnapshot(rows[0].qbo_invoice_id);
+  }
+
   async update(
     id: string,
     dto: UpdateInvoiceDto,
@@ -411,29 +482,30 @@ export class InvoicesService {
     if (invoice.status === "void") {
       throw new BadRequestException("Voided invoices cannot be edited.");
     }
-    if (!Array.isArray(dto.lineItems) || dto.lineItems.length === 0) {
-      throw new BadRequestException("An invoice must have at least one line item.");
+    const lineItems = this.normalizeLineItems(dto.lineItems, false);
+    const saveMode = dto.saveMode ?? "quickbooks";
+    if (!["dashboard", "quickbooks"].includes(saveMode)) {
+      throw new BadRequestException("Choose Dashboard only or Dashboard and QuickBooks.");
     }
-
-    const lineItems = dto.lineItems.map((li) => ({
-      ...li,
-      quantity:
-        li.type === "time"
-          ? this.roundUpToHalfHour(Number(li.quantity))
-          : Number(li.quantity),
-      unitCents: Number(li.unitCents),
-    }));
-    if (
-      lineItems.some(
-        (li) =>
-          !li.description?.trim() ||
-          !Number.isFinite(li.quantity) ||
-          li.quantity <= 0 ||
-          !Number.isFinite(li.unitCents) ||
-          li.unitCents < 0,
-      )
-    ) {
-      throw new BadRequestException("Invoice line items are invalid.");
+    const projectId = dto.projectId ?? invoice.project_id;
+    let project = {
+      name: invoice.project_name, code: invoice.project_code,
+      qbo_customer_id: invoice.qbo_customer_id,
+    };
+    if (projectId !== invoice.project_id) {
+      const { rows: projects } = await this.pool.query(
+        `SELECT p.name, p.code, c.qbo_customer_id
+         FROM projects p JOIN clients c ON c.id = p.client_id WHERE p.id = $1`,
+        [projectId],
+      );
+      if (!projects[0]) throw new NotFoundException("Destination project not found");
+      project = projects[0];
+      if (invoice.qbo_invoice_id && saveMode === "dashboard") {
+        const current = await this.qbo.getInvoiceEditSnapshot(invoice.qbo_invoice_id);
+        if (project.qbo_customer_id !== current.customerRef) {
+          throw new ConflictException("The destination project's client must match the customer on the linked QBO invoice. Update QBO or choose the matching project first.");
+        }
+      }
     }
 
     const totalCents = lineItems.reduce(
@@ -441,21 +513,25 @@ export class InvoicesService {
       0,
     );
 
-    if (invoice.qbo_invoice_id) {
-      if (!invoice.qbo_customer_id) {
+    if (invoice.qbo_invoice_id && saveMode === "quickbooks") {
+      if (!project.qbo_customer_id) {
         throw new BadRequestException(
           "This project's client is not linked to a QuickBooks customer.",
         );
       }
+      if (typeof dto.qboSyncToken !== "string" || !dto.qboSyncToken) {
+        throw new ConflictException("Review the current QBO invoice before updating both systems, or choose Dashboard only if you already updated QBO.");
+      }
       await this.qbo.updateInvoice(invoice.qbo_invoice_id, {
-        customerRef: invoice.qbo_customer_id,
-        txnDate: String(invoice.period_end).slice(0, 10),
+        customerRef: project.qbo_customer_id,
+        expectedSyncToken: dto.qboSyncToken,
         dueDate: dto.dueDate || undefined,
         memo: dto.notes || undefined,
         lineItems: lineItems.map((li) => ({
+          type: li.type,
           description: this.formatQboLineDescription({
-            projectCode: invoice.project_code,
-            projectName: invoice.project_name,
+            projectCode: project.code,
+            projectName: project.name,
             lineDescription: li.description,
             periodStart: String(invoice.period_start).slice(0, 10),
             periodEnd: String(invoice.period_end).slice(0, 10),
@@ -471,9 +547,9 @@ export class InvoicesService {
       await client.query("BEGIN");
       await client.query(
         `UPDATE invoices
-         SET notes = $2, due_date = $3, total_cents = $4, updated_at = NOW()
+         SET notes = $2, due_date = $3, total_cents = $4, project_id = $5, updated_at = NOW()
          WHERE id = $1`,
-        [id, dto.notes || null, dto.dueDate || null, totalCents],
+        [id, dto.notes || null, dto.dueDate || null, totalCents, projectId],
       );
       await client.query("DELETE FROM invoice_line_items WHERE invoice_id = $1", [
         id,

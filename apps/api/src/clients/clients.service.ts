@@ -2,6 +2,7 @@ import {
   Injectable,
   Inject,
   NotFoundException,
+  ConflictException,
 } from "@nestjs/common";
 import { Pool } from "pg";
 import { v4 as uuid } from "uuid";
@@ -130,6 +131,46 @@ export class ClientsService {
     );
     if (!rows[0]) throw new NotFoundException("Client not found");
     return rows[0];
+  }
+
+  async remove(id: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Prevent new projects or contacts from being attached during deletion.
+      const { rows } = await client.query(
+        "SELECT id FROM clients WHERE id = $1 FOR UPDATE",
+        [id],
+      );
+      if (!rows[0]) throw new NotFoundException("Client not found");
+      // Also prevent new project links to this client's existing contacts.
+      await client.query(
+        "SELECT id FROM contacts WHERE client_id = $1 ORDER BY id FOR UPDATE",
+        [id],
+      );
+      const { rows: usage } = await client.query(
+        `SELECT EXISTS(SELECT 1 FROM projects WHERE client_id = $1)
+           OR EXISTS(
+             SELECT 1 FROM project_contacts pc
+             JOIN contacts c ON c.id = pc.contact_id
+             WHERE c.client_id = $1
+           ) AS in_use`,
+        [id],
+      );
+      if (usage[0].in_use) {
+        throw new ConflictException(
+          "This client or its contacts are linked to projects, including archived projects. Archive the client instead to preserve its records.",
+        );
+      }
+      // Unused contacts are removed by the existing foreign key cascade.
+      await client.query("DELETE FROM clients WHERE id = $1", [id]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async archive(id: string): Promise<void> {

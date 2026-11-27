@@ -3,6 +3,7 @@ import {
   Get,
   Post,
   Put,
+  Delete,
   Param,
   Body,
   Req,
@@ -58,6 +59,16 @@ export class ClientsController {
     @Body() dto: UpdateClientDto,
   ): Promise<ApiResponse<Client>> {
     return { data: await this.clientsService.update(id, dto) };
+  }
+
+  @Delete(":id")
+  async remove(
+    @Param("id") id: string,
+    @Req() req: Request & { user: { isAdmin: boolean } },
+  ): Promise<void> {
+    if (!req.user.isAdmin)
+      throw new ForbiddenException("Admin access required");
+    await this.clientsService.remove(id);
   }
 
   @Put(":id/archive")

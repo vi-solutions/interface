@@ -7,12 +7,15 @@ import {
   Param,
   Body,
   Query,
+  Req,
+  ForbiddenException,
 } from "@nestjs/common";
 import { MilestonesService } from "./milestones.service";
 import type {
   ApiResponse,
   ApiListResponse,
   Milestone,
+  UpcomingMilestone,
   CreateMilestoneDto,
   UpdateMilestoneDto,
 } from "@interface/shared";
@@ -20,6 +23,14 @@ import type {
 @Controller("milestones")
 export class MilestonesController {
   constructor(private readonly milestonesService: MilestonesService) {}
+
+  @Get("upcoming")
+  async upcoming(
+    @Req() req: { user: { sub: string; isAdmin: boolean } },
+  ): Promise<ApiListResponse<UpcomingMilestone>> {
+    const data = await this.milestonesService.findUpcoming(req.user.isAdmin ? undefined : req.user.sub);
+    return { data, total: data.length };
+  }
 
   @Get()
   async findByProject(
@@ -45,7 +56,11 @@ export class MilestonesController {
   async update(
     @Param("id") id: string,
     @Body() dto: UpdateMilestoneDto,
+    @Req() req: { user: { isAdmin: boolean } },
   ): Promise<ApiResponse<Milestone>> {
+    if (dto.completed !== undefined && !req.user.isAdmin) {
+      throw new ForbiddenException("Admin access required");
+    }
     return { data: await this.milestonesService.update(id, dto) };
   }
 

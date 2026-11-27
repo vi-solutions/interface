@@ -3,10 +3,12 @@ import {
   Inject,
   Logger,
   BadRequestException,
+  ConflictException,
 } from "@nestjs/common";
 import { Pool } from "pg";
+import { quickbooksFailure } from "../observability/quickbooks-errors";
 import { DATABASE_POOL } from "../db/database.module";
-import type { QboConnection, QboCustomer } from "@interface/shared";
+import type { QboConnection, QboCustomer, QboInvoiceEditSnapshot, InvoiceLineItemDto } from "@interface/shared";
 
 const QBO_AUTH_BASE = "https://appcenter.intuit.com/connect/oauth2";
 const QBO_TOKEN_URL =
@@ -204,15 +206,16 @@ export class QuickbooksService {
     const { token, realmId } = await this.getAccessToken();
     const url = `${apiBase()}/v3/company/${realmId}${path}`;
     const res = await fetch(url, {
+      signal: AbortSignal.timeout(20_000),
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/json",
       },
-    });
+    }).catch(() => { throw quickbooksFailure("GET", path, 0); });
     if (!res.ok) {
       const err = await res.text();
-      this.logger.error(`QBO GET ${path} failed: ${err}`);
-      throw new BadRequestException("QuickBooks API request failed");
+      this.logger.error(`QBO GET ${path.split("?")[0]} failed with HTTP ${res.status}`);
+      throw quickbooksFailure("GET", path, res.status, err, res.headers.get("intuit_tid"));
     }
     return res.json() as T;
   }
@@ -222,6 +225,7 @@ export class QuickbooksService {
     const { token, realmId } = await this.getAccessToken();
     const url = `${apiBase()}/v3/company/${realmId}${path}`;
     const res = await fetch(url, {
+      signal: AbortSignal.timeout(20_000),
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -229,11 +233,11 @@ export class QuickbooksService {
         Accept: "application/json",
       },
       body: JSON.stringify(body),
-    });
+    }).catch(() => { throw quickbooksFailure("POST", path, 0); });
     if (!res.ok) {
       const err = await res.text();
-      this.logger.error(`QBO POST ${path} failed: ${err}`);
-      throw new BadRequestException("QuickBooks API request failed");
+      this.logger.error(`QBO POST ${path.split("?")[0]} failed with HTTP ${res.status}`);
+      throw quickbooksFailure("POST", path, res.status, err, res.headers.get("intuit_tid"));
     }
     return res.json() as T;
   }
@@ -527,6 +531,57 @@ export class QuickbooksService {
     return created.Item.Id;
   }
 
+  /** Resolve the expense income mapping without changing an existing QBO item's account. */
+  private async getBillableExpenseItemRef(): Promise<string> {
+    const { QueryResponse: accounts } = await this.qboGet<{
+      QueryResponse: { Account?: Array<{ Id: string; AccountType: string; FullyQualifiedName: string }> };
+    }>(`/query?query=${encodeURIComponent("SELECT Id, AccountType, FullyQualifiedName FROM Account WHERE Name = 'Billable Expense Income' AND Active = true MAXRESULTS 100")}`);
+    const matches = (accounts.Account ?? []).filter((account) =>
+      account.FullyQualifiedName === "Billable Expense Income" && account.AccountType === "Income");
+    if (matches.length !== 1) {
+      throw new BadRequestException('Expense invoice lines require an active Income account named "Billable Expense Income" in QuickBooks. Please check the chart of accounts.');
+    }
+    const accountId = matches[0].Id;
+    const { QueryResponse: items } = await this.qboGet<{
+      QueryResponse: { Item?: Array<{ Id: string; Type: string; FullyQualifiedName: string; IncomeAccountRef?: { value: string } }> };
+    }>(`/query?query=${encodeURIComponent("SELECT Id, Type, FullyQualifiedName, IncomeAccountRef FROM Item WHERE Name = 'Billable Expenses' AND Active = true MAXRESULTS 100")}`);
+    const existing = (items.Item ?? []).filter((item) => item.FullyQualifiedName === "Billable Expenses");
+    if (existing.length > 0) {
+      if (existing.length !== 1 || existing[0].IncomeAccountRef?.value !== accountId ||
+          !["Service", "NonInventory"].includes(existing[0].Type)) {
+        throw new BadRequestException('The "Billable Expenses" product/service in QuickBooks must use the "Billable Expense Income" account and be a Service or Non-inventory item. Please correct its mapping before syncing this invoice.');
+      }
+      return existing[0].Id;
+    }
+    const created = await this.qboPost<{ Item: { Id: string } }>("/item", {
+      Name: "Billable Expenses",
+      Type: "Service",
+      IncomeAccountRef: { value: accountId },
+    });
+    return created.Item.Id;
+  }
+
+  private async buildInvoiceLines(items: InvoiceLineItemDto[]) {
+    // Resolve only the mappings needed by this invoice. Expense mapping is checked
+    // each time so edits made to QBO's products/accounts take effect immediately.
+    const serviceRef = items.some((item) => item.type !== "expense")
+      ? await this.getServiceItemRef() : null;
+    const expenseRef = items.some((item) => item.type === "expense")
+      ? await this.getBillableExpenseItemRef() : null;
+    const taxCode = await this.getTaxCodeRef();
+    return items.map((item) => ({
+      Amount: Math.round(item.unitCents * item.quantity) / 100,
+      DetailType: "SalesItemLineDetail",
+      Description: item.description,
+      SalesItemLineDetail: {
+        ItemRef: { value: item.type === "expense" ? expenseRef! : serviceRef! },
+        Qty: item.quantity,
+        UnitPrice: item.unitCents / 100,
+        TaxCodeRef: { value: taxCode },
+      },
+    }));
+  }
+
   /** Look up the active HST/GST tax code ID for Canadian QBO accounts */
   private taxCodeId: string | null = null;
   private async getTaxCodeRef(): Promise<string> {
@@ -557,32 +612,34 @@ export class QuickbooksService {
     return preferred.Id;
   }
 
+  async getInvoiceNumbers(ids: string[]): Promise<Map<string, string | null>> {
+    const numbers = new Map<string, string | null>();
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0 || !(await this.getConnection())) return numbers;
+    // Limit each query, and only request invoices tracked by the Dashboard.
+    for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+      const values = uniqueIds.slice(offset, offset + 100)
+        .map((id) => `'${id.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`);
+      const query = `SELECT Id, DocNumber FROM Invoice WHERE Id IN (${values.join(",")}) MAXRESULTS 100`;
+      const result = await this.qboGet<{
+        QueryResponse: { Invoice?: Array<{ Id: string; DocNumber?: string | null }> };
+      }>(`/query?query=${encodeURIComponent(query)}`);
+      for (const invoice of result.QueryResponse.Invoice ?? []) {
+        numbers.set(invoice.Id, invoice.DocNumber || null);
+      }
+    }
+    return numbers;
+  }
+
   async createInvoice(params: {
     customerRef: string;
     customerEmail?: string;
     txnDate: string;
     dueDate?: string;
-    lineItems: Array<{
-      description: string;
-      quantity: number;
-      unitCents: number;
-    }>;
+    lineItems: InvoiceLineItemDto[];
     memo?: string;
-  }): Promise<string> {
-    const itemRef = await this.getServiceItemRef();
-    const taxCode = await this.getTaxCodeRef();
-
-    const lines = params.lineItems.map((li) => ({
-      Amount: (li.unitCents * li.quantity) / 100,
-      DetailType: "SalesItemLineDetail",
-      Description: li.description,
-      SalesItemLineDetail: {
-        ItemRef: { value: itemRef },
-        Qty: li.quantity,
-        UnitPrice: li.unitCents / 100,
-        TaxCodeRef: { value: taxCode },
-      },
-    }));
+  }): Promise<{ id: string; number: string | null }> {
+    const lines = await this.buildInvoiceLines(params.lineItems);
 
     const body: Record<string, unknown> = {
       CustomerRef: { value: params.customerRef },
@@ -596,53 +653,72 @@ export class QuickbooksService {
     if (params.customerEmail)
       body.BillEmail = { Address: params.customerEmail };
 
-    const result = await this.qboPost<{ Invoice: { Id: string } }>(
+    const result = await this.qboPost<{ Invoice: { Id: string; DocNumber?: string | null } }>(
       "/invoice",
       body,
     );
-    return result.Invoice.Id;
+    return { id: result.Invoice.Id, number: result.Invoice.DocNumber || null };
+  }
+
+  async getInvoiceEditSnapshot(qboId: string): Promise<QboInvoiceEditSnapshot> {
+    const { Invoice: invoice } = await this.qboGet<{
+      Invoice: {
+        SyncToken: string; CustomerRef: { value: string }; DocNumber?: string;
+        DueDate?: string; CustomerMemo?: { value: string }; PrivateNote?: string;
+        Line: Array<{
+          DetailType: string; Description?: string; Amount?: number;
+          SalesItemLineDetail?: { Qty?: number; UnitPrice?: number };
+        }>;
+      };
+    }>(`/invoice/${encodeURIComponent(qboId)}`);
+    return {
+      syncToken: invoice.SyncToken,
+      customerRef: invoice.CustomerRef.value,
+      invoiceNumber: invoice.DocNumber || null,
+      dueDate: invoice.DueDate || null,
+      notes: invoice.CustomerMemo?.value || null,
+      canUpdate: !invoice.PrivateNote?.startsWith("Voided") && invoice.Line.every((line) =>
+        ["SalesItemLineDetail", "SubTotalLineDetail"].includes(line.DetailType)),
+      lineItems: invoice.Line.filter((line) => line.DetailType === "SalesItemLineDetail").map((line) => ({
+        description: line.Description || "",
+        quantity: line.SalesItemLineDetail?.Qty ?? 1,
+        unitCents: Math.round((line.SalesItemLineDetail?.UnitPrice ?? line.Amount ?? 0) * 100),
+        totalCents: Math.round((line.Amount ?? 0) * 100),
+      })),
+    };
   }
 
   async updateInvoice(
     qboId: string,
     params: {
       customerRef: string;
-      txnDate: string;
+      expectedSyncToken: string;
       dueDate?: string;
-      lineItems: Array<{
-        description: string;
-        quantity: number;
-        unitCents: number;
-      }>;
+      lineItems: InvoiceLineItemDto[];
       memo?: string;
     },
   ): Promise<void> {
-    const existing = await this.qboGet<{
-      Invoice: { Id: string; SyncToken: string };
-    }>(`/invoice/${qboId}`);
-    const itemRef = await this.getServiceItemRef();
-    const taxCode = await this.getTaxCodeRef();
+    const existing = await this.getInvoiceEditSnapshot(qboId);
+    if (existing.syncToken !== params.expectedSyncToken) {
+      throw new ConflictException("This invoice changed in QuickBooks. Review the current QBO invoice again before saving, or save to the Dashboard only.");
+    }
+    if (existing.customerRef !== params.customerRef) {
+      throw new ConflictException("The destination project's client does not match the QBO invoice customer. Change the customer in QBO first, then save to the Dashboard only.");
+    }
+    if (!existing.canUpdate) {
+      throw new BadRequestException("This QBO invoice is voided or contains line types the Dashboard cannot safely replace. Make changes in QBO and save to the Dashboard only.");
+    }
+    const lines = await this.buildInvoiceLines(params.lineItems);
 
     await this.qboPost("/invoice", {
       Id: qboId,
-      SyncToken: existing.Invoice.SyncToken,
+      SyncToken: params.expectedSyncToken,
       sparse: true,
       CustomerRef: { value: params.customerRef },
-      TxnDate: params.txnDate,
       DueDate: params.dueDate ?? null,
       CustomerMemo: params.memo ? { value: params.memo } : null,
       GlobalTaxCalculation: "TaxExcluded",
-      Line: params.lineItems.map((li) => ({
-        Amount: (li.unitCents * li.quantity) / 100,
-        DetailType: "SalesItemLineDetail",
-        Description: li.description,
-        SalesItemLineDetail: {
-          ItemRef: { value: itemRef },
-          Qty: li.quantity,
-          UnitPrice: li.unitCents / 100,
-          TaxCodeRef: { value: taxCode },
-        },
-      })),
+      Line: lines,
     });
   }
 

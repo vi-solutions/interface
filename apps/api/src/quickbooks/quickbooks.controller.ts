@@ -49,7 +49,7 @@ export class QuickbooksController {
   ): Promise<void> {
     await this.qbo.exchangeCode(code, realmId);
     // Redirect to the frontend settings page
-    const webUrl = process.env.WEB_URL ?? "http://localhost:3000";
+    const webUrl = process.env.WEB_URL ?? "http://localhost:3003";
     res.redirect(`${webUrl}/admin/integrations?qbo=connected`);
   }
 

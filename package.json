@@ -15,7 +15,8 @@
     "build:api": "npm run build --workspace=apps/api",
     "lint": "npm run lint --workspaces --if-present",
     "db:migrate": "npm run db:migrate --workspace=apps/api",
-    "db:seed": "npm run db:seed --workspace=apps/api"
+    "db:seed": "npm run db:seed --workspace=apps/api",
+    "db:seed:dashboard": "npm run db:seed:dashboard --workspace=apps/api"
   },
   "engines": {
     "node": ">=20"

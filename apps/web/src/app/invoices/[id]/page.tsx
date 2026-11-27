@@ -5,13 +5,18 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import type {
   ApiResponse,
+  ApiListResponse,
+  ProjectWithClient,
+  QboInvoiceEditSnapshot,
   InvoiceWithDetails,
   InvoiceLineItemDto,
+  InvoiceLineItemType,
 } from "@interface/shared";
 import { api } from "@/lib/api";
 import { formatDateString } from "@/lib/dates";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { AppShell } from "@/components/app-shell";
+import { InvoiceContributionTool } from "@/components/invoice-contribution-tool";
 import { InvoiceRoundingSummaryPanel } from "@/components/invoice-rounding-summary";
 import { PageHeader, Button, Card, Badge, ErrorAlert } from "@/components/ui";
 
@@ -70,6 +75,11 @@ export default function InvoiceDetailPage() {
   const [editLineItems, setEditLineItems] = useState<InvoiceLineItemDto[]>([]);
   const [editNotes, setEditNotes] = useState("");
   const [editDueDate, setEditDueDate] = useState("");
+  const [editProjectId, setEditProjectId] = useState("");
+  const [projects, setProjects] = useState<ProjectWithClient[]>([]);
+  const [saveMode, setSaveMode] = useState<"dashboard" | "quickbooks">("dashboard");
+  const [qboSnapshot, setQboSnapshot] = useState<QboInvoiceEditSnapshot | null>(null);
+  const [reviewingQbo, setReviewingQbo] = useState(false);
 
   useEffect(() => {
     if (!authenticated || !params.id) return;
@@ -107,6 +117,12 @@ export default function InvoiceDetailPage() {
         unitCents: Number(unitCents),
       })),
     );
+    setEditProjectId(invoice.projectId);
+    setSaveMode("dashboard");
+    setQboSnapshot(null);
+    api<ApiListResponse<ProjectWithClient>>("/projects?includeArchived=true")
+      .then((res) => setProjects(res.data))
+      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load projects"));
     setEditNotes(invoice.notes ?? "");
     setEditDueDate(invoice.dueDate?.slice(0, 10) ?? "");
     setError(null);
@@ -115,12 +131,13 @@ export default function InvoiceDetailPage() {
 
   function updateEditItem(
     index: number,
-    field: "description" | "quantity" | "unitCents",
+    field: "type" | "description" | "quantity" | "unitCents",
     value: string,
   ) {
     setEditLineItems((items) =>
       items.map((item, itemIndex) => {
         if (itemIndex !== index) return item;
+        if (field === "type") return { ...item, type: value as InvoiceLineItemType };
         if (field === "description") return { ...item, description: value };
         if (field === "quantity") {
           return { ...item, quantity: Number.parseFloat(value) || 0 };
@@ -131,6 +148,21 @@ export default function InvoiceDetailPage() {
         };
       }),
     );
+  }
+
+  async function reviewQuickbooks() {
+    if (!invoice) return;
+    setReviewingQbo(true);
+    setQboSnapshot(null);
+    setError(null);
+    try {
+      const res = await api<ApiResponse<QboInvoiceEditSnapshot>>(`/invoices/${invoice.id}/quickbooks`);
+      setQboSnapshot(res.data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load the QBO invoice");
+    } finally {
+      setReviewingQbo(false);
+    }
   }
 
   async function handleSave() {
@@ -146,12 +178,16 @@ export default function InvoiceDetailPage() {
             notes: editNotes || undefined,
             dueDate: editDueDate || undefined,
             lineItems: editLineItems,
+            projectId: editProjectId,
+            saveMode,
+            qboSyncToken: saveMode === "quickbooks" ? qboSnapshot?.syncToken : undefined,
           }),
         },
       );
       setInvoice(res.data);
       setEditing(false);
     } catch (e) {
+      setQboSnapshot(null);
       setError(e instanceof Error ? e.message : "Failed to update invoice");
     } finally {
       setSaving(false);
@@ -166,8 +202,8 @@ export default function InvoiceDetailPage() {
       : null;
 
   return (
-    <AppShell>
-      <div className="max-w-4xl mx-auto p-8">
+    <AppShell title={invoice?.qboInvoiceNumber ? `Invoice #${invoice.qboInvoiceNumber}` : invoice?.project.name ?? "Invoice"}>
+      <div className="max-w-4xl mx-auto md:p-8">
         <div className="mb-6">
           <Link
             href="/invoices"
@@ -184,8 +220,8 @@ export default function InvoiceDetailPage() {
         {invoice && (
           <>
             <PageHeader
-              title={invoice.project.name}
-              subtitle={`${formatDate(invoice.periodStart)} – ${formatDate(invoice.periodEnd)}`}
+              title={invoice.qboInvoiceNumber ? `Invoice #${invoice.qboInvoiceNumber}` : invoice.project.name}
+              subtitle={`${invoice.qboInvoiceNumber ? `${invoice.project.name} · ` : ""}${formatDate(invoice.periodStart)} – ${formatDate(invoice.periodEnd)}`}
             >
               <Badge color={statusColor(invoice.status)}>
                 {invoice.status}
@@ -234,9 +270,9 @@ export default function InvoiceDetailPage() {
                     <h2 className="font-semibold">Edit Invoice</h2>
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                       QuickBooks invoice:{" "}
-                      {invoice.qboInvoiceId
-                        ? `#${invoice.qboInvoiceId}`
-                        : "Not synced"}
+                      {invoice.qboInvoiceNumber
+                        ? `#${invoice.qboInvoiceNumber}`
+                        : invoice.qboInvoiceId ? "Number unavailable" : "Not synced"}
                     </p>
                   </div>
                   <span className="font-bold tabular-nums">
@@ -250,10 +286,67 @@ export default function InvoiceDetailPage() {
                   </span>
                 </div>
 
+                <div className="mb-4">
+                  <label htmlFor="invoice-project" className="block text-sm font-medium mb-1">Project</label>
+                  <select
+                    id="invoice-project"
+                    value={editProjectId}
+                    onChange={(event) => setEditProjectId(event.target.value)}
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"
+                  >
+                    <option value={invoice.projectId}>{invoice.project.name}</option>
+                    {projects.filter((project) => project.id !== invoice.projectId).map((project) => (
+                      <option key={project.id} value={project.id}>{project.name} — {project.client.name}</option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Moves this invoice only. Time and expense entries stay on their original projects.</p>
+                </div>
+
+                {invoice.qboInvoiceId && (
+                  <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
+                    <label htmlFor="invoice-save-mode" className="block text-sm font-medium mb-1">Where to save changes</label>
+                    <select
+                      id="invoice-save-mode"
+                      value={saveMode}
+                      onChange={(event) => { setSaveMode(event.target.value as "dashboard" | "quickbooks"); setQboSnapshot(null); }}
+                      className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm"
+                    >
+                      <option value="dashboard">Dashboard only — already updated in QBO</option>
+                      <option value="quickbooks">Dashboard and QuickBooks</option>
+                    </select>
+                    <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                      {saveMode === "dashboard"
+                        ? "Updates this Dashboard record and keeps its QBO link. No changes are sent to QuickBooks. Moving to another client requires that QBO already shows that client."
+                        : "Replaces the linked QBO invoice's line items, notes, and due date with these edits. Review its current contents first."}
+                    </p>
+                    {saveMode === "quickbooks" && (
+                      <div className="mt-3">
+                        <Button variant="secondary" onClick={reviewQuickbooks} disabled={reviewingQbo || saving}>
+                          {reviewingQbo ? "Loading QBO invoice…" : "Review Current QBO Invoice"}
+                        </Button>
+                        {qboSnapshot && (
+                          <div className="mt-3 text-sm">
+                            <p className="font-medium">Current QuickBooks invoice {qboSnapshot.invoiceNumber ? `#${qboSnapshot.invoiceNumber}` : "(unnumbered)"}</p>
+                            <p>Due: {qboSnapshot.dueDate ? formatDate(qboSnapshot.dueDate) : "—"}</p>
+                            <p className="whitespace-pre-wrap">Notes: {qboSnapshot.notes || "—"}</p>
+                            <ul className="my-2 space-y-1">
+                              {qboSnapshot.lineItems.map((line, index) => (
+                                <li key={index}>{line.description || "Service"} · {line.quantity} × {formatMoney(line.unitCents)} = {formatMoney(line.totalCents)}</li>
+                              ))}
+                            </ul>
+                            {!qboSnapshot.canUpdate && <p className="text-red-600 dark:text-red-400">This invoice cannot safely be replaced from the Dashboard. Make edits in QBO and use Dashboard only.</p>}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="overflow-x-auto mb-4">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-gray-200 dark:border-gray-700">
+                        <th className="text-left pb-2 font-medium text-gray-500 w-28">Type</th>
                         <th className="text-left pb-2 font-medium text-gray-500">Description</th>
                         <th className="text-right pb-2 font-medium text-gray-500 w-24">Qty</th>
                         <th className="text-right pb-2 font-medium text-gray-500 w-28">Rate</th>
@@ -265,6 +358,18 @@ export default function InvoiceDetailPage() {
                       {editLineItems.map((item, index) => (
                         <tr key={index} className="border-b border-gray-100 dark:border-gray-700/50">
                           <td className="py-2 pr-3">
+                            <select
+                              aria-label={`Line ${index + 1} type`}
+                              value={item.type}
+                              onChange={(event) => updateEditItem(index, "type", event.target.value)}
+                              className="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-1 py-1"
+                            >
+                              <option value="time">Labour</option>
+                              <option value="expense">Expense</option>
+                              <option value="fee">Fee / credit</option>
+                            </select>
+                          </td>
+                          <td className="py-2 pr-3">
                             <input
                               value={item.description}
                               onChange={(e) => updateEditItem(index, "description", e.target.value)}
@@ -274,7 +379,6 @@ export default function InvoiceDetailPage() {
                           <td className="py-2 pr-3">
                             <input
                               type="number"
-                              min="0.01"
                               step="0.01"
                               value={item.quantity}
                               onChange={(e) => updateEditItem(index, "quantity", e.target.value)}
@@ -284,7 +388,6 @@ export default function InvoiceDetailPage() {
                           <td className="py-2 pr-3">
                             <input
                               type="number"
-                              min="0"
                               step="0.01"
                               value={(item.unitCents / 100).toFixed(2)}
                               onChange={(e) => updateEditItem(index, "unitCents", e.target.value)}
@@ -322,6 +425,11 @@ export default function InvoiceDetailPage() {
                   Add Line Item
                 </Button>
 
+                <InvoiceContributionTool
+                  lineItems={editLineItems}
+                  onAdd={(item) => setEditLineItems((items) => [...items, item])}
+                />
+
                 <div className="grid sm:grid-cols-2 gap-4 my-4">
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Due Date</label>
@@ -345,9 +453,9 @@ export default function InvoiceDetailPage() {
                 <div className="flex gap-2">
                   <Button
                     onClick={handleSave}
-                    disabled={saving || editLineItems.length === 0}
+                    disabled={saving || editLineItems.length === 0 || (!!invoice.qboInvoiceId && saveMode === "quickbooks" && !qboSnapshot?.canUpdate)}
                   >
-                    {saving ? "Saving…" : "Save Changes"}
+                    {saving ? "Saving…" : invoice.qboInvoiceId ? saveMode === "dashboard" ? "Save Dashboard Only" : "Save Dashboard & QBO" : "Save Changes"}
                   </Button>
                   <Button
                     variant="secondary"
@@ -387,7 +495,7 @@ export default function InvoiceDetailPage() {
                 </p>
                 {invoice.qboInvoiceId ? (
                   <span className="text-sm text-emerald-600 dark:text-emerald-400">
-                    #{invoice.qboInvoiceId}
+                    {invoice.qboInvoiceNumber ? `#${invoice.qboInvoiceNumber}` : "Number unavailable"}
                   </span>
                 ) : (
                   <span className="text-sm text-gray-400">Not synced</span>

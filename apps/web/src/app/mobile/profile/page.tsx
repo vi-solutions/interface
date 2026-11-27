@@ -109,8 +109,8 @@ export default function MobileProfilePage() {
   }
 
   return (
-    <div className="px-4 pt-8 pb-4 space-y-5">
-      <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+    <div className="md:px-4 md:pt-8 md:pb-4 space-y-5">
+      <h1 className="hidden text-2xl font-bold md:block text-gray-900 dark:text-gray-100">
         Profile
       </h1>
 

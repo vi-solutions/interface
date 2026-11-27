@@ -82,11 +82,11 @@ function groupByDate(entries: TimeEntryReportEntry[]) {
   return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
 }
 
-// Group entries by task name (null → "No task")
+// Group entries by task name (null → "No project task")
 function groupByTask(entries: TimeEntryReportEntry[]) {
   const map = new Map<string, TimeEntryReportEntry[]>();
   for (const e of entries) {
-    const key = e.task?.name ?? "No task";
+    const key = e.task?.name ?? "No project task";
     if (!map.has(key)) map.set(key, []);
     map.get(key)!.push(e);
   }
@@ -177,7 +177,7 @@ function EmployeeReport({
                 Project
               </th>
               <th className="text-left py-2 pr-4 font-semibold text-gray-600 dark:text-gray-400">
-                Task
+                Project Task
               </th>
               <th className="text-right py-2 font-semibold text-gray-600 dark:text-gray-400 w-16">
                 Hours
@@ -659,7 +659,7 @@ function exportCSV(
   endDate: string,
 ) {
   const esc = (s: string) => `"${s.replace(/"/g, '""')}"`;
-  const header = ["Date", "Task", "Person", "Hours", "Notes"].join(",");
+  const header = ["Date", "Project Task", "Person", "Hours", "Notes"].join(",");
   const rows = entries
     .slice()
     .sort(
@@ -670,7 +670,7 @@ function exportCSV(
     .map((e) =>
       [
         e.date,
-        esc(e.task?.name ?? "No task"),
+        esc(e.task?.name ?? "No project task"),
         esc(e.user.name),
         Number(e.hours).toFixed(2),
         esc(e.description ?? ""),
@@ -906,7 +906,7 @@ export default function ReportsPage() {
         }
       `}</style>
 
-      <div className="max-w-5xl mx-auto p-8">
+      <div className="max-w-5xl mx-auto md:p-8">
         <PageHeader
           title="Reports"
           subtitle="Generate detailed time and expense reports"

@@ -37,6 +37,7 @@ export default function ClientDetailPage() {
   const [editingPhone, setEditingPhone] = useState("");
   const [editingTitle, setEditingTitle] = useState("");
   const [archiving, setArchiving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   /* QBO linking state */
   const [qboConnected, setQboConnected] = useState(false);
@@ -160,6 +161,22 @@ export default function ClientDetailPage() {
     }
   }
 
+  async function handleDeleteClient() {
+    if (!client || !window.confirm(
+      `Permanently delete client "${client.name}" and its contacts from the Dashboard? This cannot be undone. Clients linked to projects cannot be deleted. Any QuickBooks customer will remain unchanged.`,
+    )) return;
+
+    setDeleting(true);
+    try {
+      await api(`/clients/${client.id}`, { method: "DELETE" });
+      addToast("Client deleted");
+      router.push("/clients");
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : "Failed to delete client", "error");
+      setDeleting(false);
+    }
+  }
+
   async function handleRestoreClient() {
     if (!client) return;
     setArchiving(true);
@@ -225,8 +242,8 @@ export default function ClientDetailPage() {
   if (!authenticated) return null;
 
   return (
-    <AppShell>
-      <div className="max-w-4xl mx-auto p-8">
+    <AppShell title={client?.name ?? "Client"}>
+      <div className="max-w-4xl mx-auto md:p-8">
         {error && (
           <p className="text-red-600 bg-red-50 dark:bg-red-900/30 rounded-lg p-4 mb-4">
             {error}
@@ -249,9 +266,15 @@ export default function ClientDetailPage() {
             </div>
 
             <div className="flex items-center justify-between mb-8">
-              <h1 className="text-2xl font-bold">{client.name}</h1>
+              <h1 className="hidden text-2xl font-bold md:block">{client.name}</h1>
               {currentUser?.isAdmin && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/clients/${id}/rate-sheet`}
+                    className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                  >
+                    Rates
+                  </Link>
                   <Link
                     href={`/clients/${id}/edit`}
                     className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
@@ -265,7 +288,7 @@ export default function ClientDetailPage() {
                         ? handleRestoreClient
                         : handleArchiveClient
                     }
-                    disabled={archiving}
+                    disabled={archiving || deleting}
                     className="rounded-lg border border-red-300 dark:border-red-800 px-4 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors disabled:opacity-50"
                   >
                     {archiving
@@ -275,6 +298,14 @@ export default function ClientDetailPage() {
                       : client.archivedAt
                         ? "Restore"
                         : "Archive"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteClient}
+                    disabled={deleting || archiving}
+                    className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors disabled:opacity-50"
+                  >
+                    {deleting ? "Deleting…" : "Delete Client"}
                   </button>
                 </div>
               )}

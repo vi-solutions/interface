@@ -19,6 +19,8 @@ import type {
   Project,
   ProjectWithClient,
   ProjectFinancialSummary,
+  ProjectHoursSummary,
+  ProjectBudgetSummary,
 } from "@interface/shared";
 
 @Controller("projects")
@@ -44,6 +46,22 @@ export class ProjectsController {
   @Get("financial-summary")
   async findFinancialSummaries(): Promise<ApiListResponse<ProjectFinancialSummary>> {
     const data = await this.projectsService.findFinancialSummaries();
+    return { data, total: data.length };
+  }
+
+  @Get("hours-summary")
+  async findHoursSummaries(
+    @Req() req: Request & { user: { sub: string; isAdmin: boolean } },
+  ): Promise<ApiListResponse<ProjectHoursSummary>> {
+    const data = await this.projectsService.findHoursSummaries(req.user.isAdmin ? null : req.user.sub);
+    return { data, total: data.length };
+  }
+
+  @Get("budget-summary")
+  async findBudgetSummaries(
+    @Req() req: Request & { user: { sub: string; isAdmin: boolean } },
+  ): Promise<ApiListResponse<ProjectBudgetSummary>> {
+    const data = await this.projectsService.findBudgetSummaries(req.user.isAdmin ? null : req.user.sub, req.user.isAdmin);
     return { data, total: data.length };
   }
 

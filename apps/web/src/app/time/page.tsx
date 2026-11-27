@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import Link from "next/link";
+import { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import type {
   ApiResponse,
   ApiListResponse,
@@ -24,18 +24,27 @@ import { useToast } from "@/lib/toast-context";
 import { AppShell } from "@/components/app-shell";
 
 export default function TimePage() {
+  return <Suspense fallback={<p className="p-3 text-sm text-gray-500">Loading time entries…</p>}><TimePageContent /></Suspense>;
+}
+
+function TimePageContent() {
+  const searchParams = useSearchParams();
+  const requestedEntry = searchParams.get("entry");
+  const openedEntry = useRef<string | null>(null);
   const { authenticated } = useRequireAuth();
   const { user: currentUser } = useAuth();
   const { addToast } = useToast();
 
   const [entries, setEntries] = useState<TimeEntryWithDetails[]>([]);
-  const [viewingAll, setViewingAll] = useState(false);
+  const [entriesError, setEntriesError] = useState<string | null>(null);
+  const entriesRequest = useRef(0);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [saving, setSaving] = useState(false);
+  const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTasks, setEditTasks] = useState<Task[]>([]);
   const [editForm, setEditForm] = useState<{
@@ -49,17 +58,33 @@ export default function TimePage() {
   } | null>(null);
 
   const loadEntries = useCallback(() => {
+    const request = ++entriesRequest.current;
     setLoadingEntries(true);
-    const query = viewingAll ? "?all=true" : "";
-    api<ApiListResponse<TimeEntryWithDetails>>(`/time-entries${query}`)
-      .then((res) => setEntries(res.data))
-      .catch(() => {})
-      .finally(() => setLoadingEntries(false));
-  }, [viewingAll]);
+    setEntriesError(null);
+    api<ApiListResponse<TimeEntryWithDetails>>("/time-entries?all=true")
+      .then((res) => {
+        if (request === entriesRequest.current) setEntries(res.data);
+      })
+      .catch((error) => {
+        if (request !== entriesRequest.current) return;
+        setEntriesError(
+          error instanceof Error
+            ? error.message
+            : "Failed to load time entries",
+        );
+      })
+      .finally(() => {
+        if (request === entriesRequest.current) setLoadingEntries(false);
+      });
+  }, []);
 
   useEffect(() => {
     if (!authenticated || !currentUser) return;
     loadEntries();
+  }, [authenticated, currentUser, loadEntries]);
+
+  useEffect(() => {
+    if (!authenticated || !currentUser) return;
     const projectsUrl = currentUser.isAdmin
       ? "/projects"
       : `/projects?userId=${currentUser.id}`;
@@ -69,7 +94,7 @@ export default function TimePage() {
     api<ApiListResponse<User>>("/users")
       .then((res) => setUsers(res.data))
       .catch(() => {});
-  }, [authenticated, currentUser, loadEntries]);
+  }, [authenticated, currentUser]);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -80,6 +105,24 @@ export default function TimePage() {
       .then((res) => setTasks(res.data))
       .catch(() => setTasks([]));
   }, [selectedProjectId]);
+
+  useEffect(() => {
+    if (showForm) document.querySelector<HTMLSelectElement>("#log-time-form select[name=projectId]")?.focus({ preventScroll: true });
+  }, [showForm]);
+
+  useEffect(() => {
+    openedEntry.current = null;
+  }, [requestedEntry]);
+
+  useEffect(() => {
+    if (!requestedEntry || openedEntry.current === requestedEntry || loadingEntries || !currentUser) return;
+    const entry = entries.find((item) => item.id === requestedEntry);
+    if (!entry) return;
+    openedEntry.current = requestedEntry;
+    if (!entry.locked && (currentUser.isAdmin || entry.userId === currentUser.id)) startEdit(entry);
+    const frame = requestAnimationFrame(() => document.getElementById(`time-entry-${entry.id}`)?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [requestedEntry, entries, loadingEntries, currentUser]);
 
   if (!authenticated) return null;
 
@@ -100,7 +143,8 @@ export default function TimePage() {
     e.preventDefault();
     setSaving(true);
 
-    const form = new FormData(e.currentTarget);
+    const element = e.currentTarget;
+    const form = new FormData(element);
     const dto: CreateTimeEntryDto = {
       projectId: form.get("projectId") as string,
       userId: currentUser?.isAdmin
@@ -119,9 +163,9 @@ export default function TimePage() {
         body: JSON.stringify(dto),
       });
       addToast("Time entry logged");
-      (e.target as HTMLFormElement).reset();
+      setShowForm(false);
       setSelectedProjectId("");
-      setTasks([]);
+      element.reset();
       loadEntries();
     } catch (err) {
       addToast(
@@ -134,6 +178,7 @@ export default function TimePage() {
   }
 
   async function handleDelete(entryId: string) {
+    if (!window.confirm("Delete this time entry? This cannot be undone.")) return;
     try {
       await api(`/time-entries/${entryId}`, { method: "DELETE" });
       addToast("Time entry deleted");
@@ -192,33 +237,28 @@ export default function TimePage() {
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-2xl font-bold">Time Tracking</h1>
-            <p className="text-gray-500 dark:text-gray-400 text-sm mt-1">
-              Log and review hours across all projects
-            </p>
-          </div>
-          <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-2 text-center">
-            <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-              Total Logged
-            </p>
-            <p className="text-lg font-bold tabular-nums">
-              {totalHours.toFixed(1)}h
-            </p>
-          </div>
+      <div className="max-w-5xl mx-auto md:p-8">
+        <div className="mb-5 flex items-center gap-3 sm:mb-8">
+          <h1 className="mr-auto hidden text-2xl font-bold md:block">Time Tracking</h1>
+        <p className="text-sm text-gray-500 dark:text-gray-400" aria-label="Total logged hours">
+            Total logged <span className="ml-1 whitespace-nowrap font-semibold tabular-nums text-gray-900 dark:text-gray-100">{loadingEntries || entriesError ? "—" : `${totalHours.toFixed(2)}h`}</span>
+          </p>
+          <button type="button" onClick={() => setShowForm((open) => !open)} disabled={saving} aria-expanded={showForm} aria-controls="log-time-form" className="ml-auto shrink-0 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+            {showForm ? "Cancel" : "+ Time"}
+          </button>
         </div>
 
         {/* ── Log Time Form ── */}
         <form
+          id="log-time-form"
+          aria-label="Log time"
+          hidden={!showForm}
           onSubmit={handleSubmit}
-          className="mb-8 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5"
+          className="mb-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-2 md:mb-8 md:p-5"
         >
-          <h2 className="text-sm font-semibold mb-4 text-gray-700 dark:text-gray-300">
-            Log Time
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            className={`grid grid-cols-1 gap-2 md:gap-4 sm:grid-cols-2 ${currentUser?.isAdmin ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}
+          >
             <div>
               <label className="block text-sm font-medium mb-1">
                 Project <span className="text-red-500">*</span>
@@ -228,13 +268,13 @@ export default function TimePage() {
                 required
                 value={selectedProjectId}
                 onChange={(e) => setSelectedProjectId(e.target.value)}
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                className="select-inset-caret min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
               >
                 <option value="">Select project…</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.code ? `[${p.code}] ` : ""}
                     {p.name}
+                    {p.code ? ` - #${p.code}` : ""}
                   </option>
                 ))}
               </select>
@@ -242,12 +282,14 @@ export default function TimePage() {
 
             {tasks.length > 0 && (
               <div>
-                <label className="block text-sm font-medium mb-1">Task</label>
+                <label className="block text-sm font-medium mb-1">
+                  Project Task
+                </label>
                 <select
                   name="taskId"
-                  className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                  className="select-inset-caret min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                 >
-                  <option value="">No task</option>
+                  <option value="">No project task</option>
                   {tasks.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.name}
@@ -260,14 +302,27 @@ export default function TimePage() {
 
             <div>
               <label className="block text-sm font-medium mb-1">
-                Employee <span className="text-red-500">*</span>
+                Date <span className="text-red-500">*</span>
               </label>
-              {currentUser?.isAdmin ? (
+              <input
+                name="date"
+                type="date"
+                required
+                defaultValue={todayDateInputValue()}
+                className="h-[38px] date-input min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+              />
+            </div>
+
+            {currentUser?.isAdmin && (
+              <div>
+                <label className="block text-sm font-medium mb-1">
+                  Employee <span className="text-red-500">*</span>
+                </label>
                 <select
                   name="userId"
                   required
                   defaultValue={currentUser?.id ?? ""}
-                  className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                  className="select-inset-caret min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                 >
                   <option value="">Select…</option>
                   {users.map((u) => (
@@ -276,54 +331,27 @@ export default function TimePage() {
                     </option>
                   ))}
                 </select>
-              ) : (
-                <p className="rounded-lg border border-gray-300 px-3 py-2 text-sm bg-gray-50 dark:bg-gray-700 dark:border-gray-600">
-                  {currentUser?.name}
-                </p>
-              )}
-            </div>
+              </div>
+            )}
+          </div>
 
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                Date <span className="text-red-500">*</span>
-              </label>
-              <input
-                name="date"
-                type="date"
-                required
-                defaultValue={todayDateInputValue()}
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium mb-1">
-                Hours <span className="text-red-500">*</span>
-              </label>
-              <input
-                name="hours"
-                type="number"
-                step="0.25"
-                min="0.25"
-                required
-                placeholder="e.g. 2.5"
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-              />
-            </div>
-
-            <div className="sm:col-span-2 lg:col-span-3">
-              <label className="block text-sm font-medium mb-1">
-                Description
-              </label>
-              <input
-                name="description"
-                placeholder="What did you work on?"
-                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-              />
-            </div>
-
+          <div className="mt-2 grid grid-cols-1 gap-2 md:mt-4 md:gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <div className="flex items-end gap-4">
-              <label className="flex items-center gap-2 text-sm">
+              <div className="w-20 shrink-0">
+                <label className="block text-sm font-medium mb-1">
+                  Hours <span className="text-red-500">*</span>
+                </label>
+                <input
+                  name="hours"
+                  type="number"
+                  step="0.25"
+                  min="0.25"
+                  required
+                  placeholder="2.5"
+                  className="min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                />
+              </div>
+              <label className="flex shrink-0 items-center gap-2 pb-2 text-sm">
                 <input
                   name="billable"
                   type="checkbox"
@@ -332,41 +360,52 @@ export default function TimePage() {
                 />
                 Billable
               </label>
-              <button
-                type="submit"
-                disabled={saving}
-                className="rounded-lg bg-emerald-600 px-5 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
-              >
-                {saving ? "Saving…" : "Log Entry"}
-              </button>
             </div>
+            <div className="min-w-0">
+              <label className="block text-sm font-medium mb-1">
+                Description
+              </label>
+              <input
+                name="description"
+                placeholder="What did you work on?"
+                className="min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-lg bg-emerald-600 px-5 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+            >
+              {saving ? "Saving…" : "Log Entry"}
+            </button>
           </div>
         </form>
 
-        <div className="mb-4 flex items-center justify-between">
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {viewingAll
-              ? `Showing all ${entries.length} entries`
-              : `Showing ${entries.length} most recent entries`}
-          </p>
-          <button
-            type="button"
-            disabled={loadingEntries}
-            onClick={() => setViewingAll((value) => !value)}
-            className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
-          >
-            {loadingEntries
-              ? "Loading…"
-              : viewingAll
-                ? "Show recent"
-                : "View all history"}
-          </button>
-        </div>
-
         {/* ── Entries grouped by date ── */}
-        {entries.length === 0 ? (
+        {loadingEntries ? (
+          <p className="py-12 text-center text-sm text-gray-500 dark:text-gray-400">
+            Loading time entries…
+          </p>
+        ) : entriesError ? (
+          <div
+            role="alert"
+            className="rounded-lg bg-red-50 dark:bg-red-950/30 p-4 text-sm text-red-600 dark:text-red-400"
+          >
+            <p>{entriesError}</p>
+            <button
+              type="button"
+              onClick={loadEntries}
+              className="mt-2 font-medium underline"
+            >
+              Try again
+            </button>
+          </div>
+        ) : entries.length === 0 ? (
           <p className="text-gray-500 dark:text-gray-400 text-sm text-center py-12">
-            No time entries yet. Use the form above to log your first entry.
+            No time entries yet. Use “+ Time” to log your first entry.
           </p>
         ) : (
           <div className="space-y-6">
@@ -380,10 +419,9 @@ export default function TimePage() {
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-semibold text-gray-700 dark:text-gray-300">
                       {formatDateString(date, {
-                        weekday: "long",
+                        weekday: "short",
                         month: "short",
                         day: "numeric",
-                        year: "numeric",
                       })}
                     </h3>
                     <span className="text-sm font-medium text-gray-500 dark:text-gray-400 tabular-nums">
@@ -395,10 +433,11 @@ export default function TimePage() {
                       editingId === entry.id && editForm ? (
                         <div
                           key={entry.id}
-                          className="px-4 py-3 text-sm space-y-3"
+                          id={`time-entry-${entry.id}`}
+                          className="min-w-0 space-y-2 p-2 pb-4 text-sm md:space-y-3 md:px-4 md:py-3 md:pb-5"
                         >
-                          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            <div>
+                          <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-4 [&>div]:min-w-0">
+                            <div className="col-span-2 md:col-span-1">
                               <label className="block text-xs font-medium mb-1">
                                 Project
                               </label>
@@ -420,18 +459,18 @@ export default function TimePage() {
                                     .then((res) => setEditTasks(res.data))
                                     .catch(() => setEditTasks([]));
                                 }}
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="select-inset-caret min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white pl-2 pr-10 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               >
                                 {projects.map((p) => (
                                   <option key={p.id} value={p.id}>
-                                    {p.code ? `[${p.code}] ` : ""}
                                     {p.name}
+                                    {p.code ? ` - #${p.code}` : ""}
                                   </option>
                                 ))}
                               </select>
                             </div>
                             {currentUser?.isAdmin && (
-                              <div>
+                              <div className="col-span-2 md:col-span-1">
                                 <label className="block text-xs font-medium mb-1">
                                   Employee
                                 </label>
@@ -442,7 +481,7 @@ export default function TimePage() {
                                       f ? { ...f, userId: e.target.value } : f,
                                     )
                                   }
-                                  className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                  className="select-inset-caret min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white pl-2 pr-10 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                                 >
                                   {users.map((u) => (
                                     <option key={u.id} value={u.id}>
@@ -452,9 +491,9 @@ export default function TimePage() {
                                 </select>
                               </div>
                             )}
-                            <div>
+                            <div className="col-span-2 md:col-span-1">
                               <label className="block text-xs font-medium mb-1">
-                                Task
+                                Project Task
                               </label>
                               <select
                                 value={editForm.taskId}
@@ -463,9 +502,9 @@ export default function TimePage() {
                                     f ? { ...f, taskId: e.target.value } : f,
                                   )
                                 }
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="select-inset-caret min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white pl-2 pr-10 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               >
-                                <option value="">No task</option>
+                                <option value="">No project task</option>
                                 {editTasks.map((t) => (
                                   <option key={t.id} value={t.id}>
                                     {t.name}
@@ -476,7 +515,8 @@ export default function TimePage() {
                                 ))}
                               </select>
                             </div>
-                            <div>
+                            <div className="col-span-2 flex min-w-0 gap-[5px] md:contents">
+                            <div className="min-w-0 w-0 flex-1 md:w-auto">
                               <label className="block text-xs font-medium mb-1">
                                 Date
                               </label>
@@ -488,10 +528,10 @@ export default function TimePage() {
                                     f ? { ...f, date: e.target.value } : f,
                                   )
                                 }
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="h-[34px] date-input min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
                             </div>
-                            <div>
+                            <div className="w-16 min-w-0 shrink-0 md:w-auto">
                               <label className="block text-xs font-medium mb-1">
                                 Hours
                               </label>
@@ -505,10 +545,11 @@ export default function TimePage() {
                                     f ? { ...f, hours: e.target.value } : f,
                                   )
                                 }
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
                             </div>
-                            <div className="sm:col-span-2">
+                            </div>
+                            <div className="col-span-2">
                               <label className="block text-xs font-medium mb-1">
                                 Description
                               </label>
@@ -522,12 +563,12 @@ export default function TimePage() {
                                       : f,
                                   )
                                 }
-                                className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                className="min-w-0 max-w-full w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                               />
                             </div>
                           </div>
-                          <div className="flex items-center gap-4">
-                            <label className="flex items-center gap-2 text-sm">
+                          <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center md:gap-3">
+                            <label className="col-span-2 flex items-center gap-2 text-sm">
                               <input
                                 type="checkbox"
                                 checked={editForm.billable}
@@ -545,7 +586,7 @@ export default function TimePage() {
                             <button
                               onClick={handleEditSave}
                               disabled={saving}
-                              className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                              className="min-h-10 min-w-0 rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
                             >
                               {saving ? "Saving…" : "Save"}
                             </button>
@@ -554,7 +595,7 @@ export default function TimePage() {
                                 setEditingId(null);
                                 setEditForm(null);
                               }}
-                              className="rounded-lg border border-gray-300 px-4 py-1.5 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                              className="min-h-10 min-w-0 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
                             >
                               Cancel
                             </button>
@@ -563,16 +604,16 @@ export default function TimePage() {
                       ) : (
                         <div
                           key={entry.id}
-                          className="flex items-center gap-4 px-4 py-3 text-sm"
+                          id={`time-entry-${entry.id}`}
+                          className="linked-row flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-sm sm:flex-nowrap sm:gap-4 sm:px-4"
                         >
-                          <div className="min-w-0 flex-1">
+                          <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                             <div className="flex items-center gap-2">
-                              <Link
-                                href={`/projects/${entry.project.id}`}
-                                className="font-medium hover:underline truncate"
-                              >
-                                {entry.project.name}
-                              </Link>
+                              {(currentUser?.isAdmin || entry.userId === currentUser?.id) && !entry.locked ? (
+                                <button type="button" onClick={() => startEdit(entry)} className="row-link truncate text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label={`Open time entry for ${entry.project.name} on ${formatDateString(entry.date)}`}>
+                                  {entry.project.name}
+                                </button>
+                              ) : <span className="truncate font-medium">{entry.project.name}</span>}
                               {entry.billable ? (
                                 <span className="inline-block h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
                               ) : (
@@ -590,29 +631,12 @@ export default function TimePage() {
                               {entry.task.name}
                             </span>
                           )}
-                          <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                          {currentUser?.isAdmin && <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">
                             {entry.user.name}
-                          </span>
-                          <span className="font-medium tabular-nums whitespace-nowrap">
+                          </span>}
+                          <span className="ml-auto font-medium tabular-nums whitespace-nowrap sm:ml-0">
                             {Number(entry.hours).toFixed(2)}h
                           </span>
-                          {(currentUser?.isAdmin ||
-                            entry.userId === currentUser?.id) && (
-                            <button
-                              onClick={() => startEdit(entry)}
-                              className="text-gray-400 hover:text-emerald-600 transition-colors shrink-0"
-                              aria-label="Edit entry"
-                            >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                viewBox="0 0 20 20"
-                                fill="currentColor"
-                                className="h-4 w-4"
-                              >
-                                <path d="M2.695 14.763l-1.262 3.154a.5.5 0 0 0 .65.65l3.155-1.262a4 4 0 0 0 1.343-.885L17.5 5.5a2.121 2.121 0 0 0-3-3L3.58 13.42a4 4 0 0 0-.885 1.343Z" />
-                              </svg>
-                            </button>
-                          )}
                           <button
                             onClick={() => handleDelete(entry.id)}
                             className="text-gray-400 hover:text-red-500 transition-colors shrink-0"

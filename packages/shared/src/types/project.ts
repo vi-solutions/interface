@@ -71,3 +71,26 @@ export interface ProjectFinancialSummary {
   revenueCents: number;
   laborCostCents: number;
 }
+
+export interface ProjectHoursSummary {
+  id: string;
+  name: string;
+  code: string | null;
+  client: { id: string; name: string };
+  budgetHours: number;
+  usedHours: number;
+  remainingHours: number;
+}
+
+export interface ProjectBudgetSummary {
+  id: string;
+  name: string;
+  code: string | null;
+  client: { id: string; name: string };
+  budgetHours: number | null;
+  usedHours: number;
+  remainingHours: number | null;
+  budgetCents: number | null;
+  budgetUsedCents: number | null;
+  remainingCents: number | null;
+}

@@ -10,5 +10,15 @@
   },
   "devDependencies": {
     "typescript": "^5.5.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./error-reporting": {
+      "types": "./dist/error-reporting.d.ts",
+      "default": "./dist/error-reporting.js"
+    }
   }
 }

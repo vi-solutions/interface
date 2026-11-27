@@ -24,10 +24,7 @@ export interface ZonedNow {
   weekday: string;
 }
 
-export function getZonedNow(
-  now: Date,
-  timeZone = DEFAULT_TIME_ZONE,
-): ZonedNow {
+export function getZonedNow(now: Date, timeZone = DEFAULT_TIME_ZONE): ZonedNow {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -56,9 +53,14 @@ export class TimeRemindersService implements OnModuleInit, OnModuleDestroy {
   constructor(@Inject(DATABASE_POOL) private readonly pool: Pool) {}
 
   onModuleInit(): void {
+    if (process.env.NODE_ENV !== "production") {
+      this.logger.log("Time reminders disabled in non-production environments");
+      return;
+    }
+
     if (!this.isConfigured()) {
       this.logger.warn(
-        "Time reminders disabled: RESEND_API_KEY or TIME_REMINDER_FROM_EMAIL is missing",
+        "Time reminders disabled: RESEND_API_KEY, TIME_REMINDER_FROM_EMAIL, or WEB_URL is missing",
       );
       return;
     }
@@ -81,7 +83,9 @@ export class TimeRemindersService implements OnModuleInit, OnModuleDestroy {
 
   private isConfigured(): boolean {
     return Boolean(
-      process.env.RESEND_API_KEY && process.env.TIME_REMINDER_FROM_EMAIL,
+      process.env.RESEND_API_KEY &&
+      process.env.TIME_REMINDER_FROM_EMAIL &&
+      process.env.WEB_URL,
     );
   }
 
@@ -116,6 +120,12 @@ export class TimeRemindersService implements OnModuleInit, OnModuleDestroy {
          SELECT 1 FROM time_entries te
          WHERE te.user_id = u.id AND te.date = $1
        )
+         AND NOT EXISTS (
+           SELECT 1 FROM time_entry_reminders r
+           WHERE r.user_id = u.id AND r.reminder_date = $1
+             AND (r.status = 'sent' OR
+               (r.status = 'claimed' AND r.claimed_at >= NOW() - INTERVAL '10 minutes'))
+         )
        ORDER BY u.name`,
       [date],
     );
@@ -154,7 +164,13 @@ export class TimeRemindersService implements OnModuleInit, OnModuleDestroy {
   private async claim(userId: string, date: string): Promise<boolean> {
     const { rowCount } = await this.pool.query(
       `INSERT INTO time_entry_reminders (user_id, reminder_date)
-       VALUES ($1, $2)
+       SELECT u.id, $2::date FROM users u
+       WHERE u.id = $1 AND u.active = TRUE
+         AND u.role IN ('employee', 'contractor')
+         AND NOT EXISTS (
+           SELECT 1 FROM time_entries te
+           WHERE te.user_id = u.id AND te.date = $2::date
+         )
        ON CONFLICT (user_id, reminder_date) DO UPDATE
        SET status = 'claimed', claimed_at = NOW(), updated_at = NOW()
        WHERE time_entry_reminders.status = 'failed'
@@ -172,14 +188,16 @@ export class TimeRemindersService implements OnModuleInit, OnModuleDestroy {
     candidate: ReminderCandidate,
     date: string,
   ): Promise<void> {
-    const timeUrl = `${process.env.WEB_URL ?? "http://localhost:3000"}/time`;
+    const timeUrl = `${process.env.WEB_URL!.replace(/\/$/, "")}/time`;
     const safeName = escapeHtml(candidate.name);
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
         "Content-Type": "application/json",
+        "Idempotency-Key": `time-entry-reminder/${date}/${candidate.id}`,
       },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         from: process.env.TIME_REMINDER_FROM_EMAIL,
         to: [candidate.email],

@@ -11,9 +11,10 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@interface/shared": ["../../packages/shared/src"]
+      "@interface/shared": ["../../packages/shared/src"],
+      "@interface/shared/error-reporting": ["../../packages/shared/src/error-reporting"]
     }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts", ".next-dev/types/**/*.ts"],
   "exclude": ["node_modules"]
 }

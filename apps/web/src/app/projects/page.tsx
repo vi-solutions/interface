@@ -14,16 +14,15 @@ export default function ProjectsPage() {
   const { user } = useAuth();
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [includeArchived, setIncludeArchived] = useState(false);
 
   const loadProjects = useCallback(() => {
-    const query = includeArchived ? "?includeArchived=true" : "";
+    const query = user?.isAdmin ? "?includeArchived=true" : "";
     api<ApiListResponse<ProjectWithClient>>(`/projects${query}`)
       .then((res) => setProjects(res.data))
       .catch((e) =>
         setError(e instanceof Error ? e.message : "Failed to load projects"),
       );
-  }, [includeArchived]);
+  }, [user?.isAdmin]);
 
   useEffect(() => {
     if (!authenticated) return;
@@ -34,17 +33,8 @@ export default function ProjectsPage() {
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
+      <div className="max-w-5xl mx-auto md:p-8">
         <PageHeader title="Projects">
-          {user?.isAdmin && (
-            <button
-              type="button"
-              onClick={() => setIncludeArchived((value) => !value)}
-              className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700"
-            >
-              {includeArchived ? "Hide archived" : "Include archived"}
-            </button>
-          )}
           {user?.isAdmin && (
             <LinkButton href="/projects/new">New Project</LinkButton>
           )}
@@ -53,7 +43,12 @@ export default function ProjectsPage() {
         {error && <ErrorAlert message={error} />}
 
         {!error && (
-          <ProjectTable projects={projects} emptyMessage="No projects yet." />
+          <ProjectTable
+            projects={projects}
+            emptyMessage="No projects yet."
+            showStatusFilter
+            showArchivedStatus={Boolean(user?.isAdmin)}
+          />
         )}
       </div>
     </AppShell>

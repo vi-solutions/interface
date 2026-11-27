@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { Suspense, Fragment, useEffect, useState, useCallback } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import type {
   ApiResponse,
@@ -25,6 +25,7 @@ import type {
   InvoiceListItem,
 } from "@interface/shared";
 import { api, apiUpload } from "@/lib/api";
+import { projectTaskBudget } from "@/lib/project-task-budget";
 import {
   formatDateString,
   localDateFromDateString,
@@ -35,8 +36,10 @@ import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/lib/toast-context";
 import { AppShell } from "@/components/app-shell";
+import { ProjectTabs, PROJECT_TABS, type ProjectTab } from "@/components/project-tabs";
+import { MilestoneStatus } from "@/components/milestone-status";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3002";
 
 function weekStartKey(iso: string) {
   const date = localDateFromDateString(iso);
@@ -66,11 +69,35 @@ function formatCurrency(cents: number) {
 }
 
 export default function ProjectDetailPage() {
+  return <Suspense fallback={<p className="p-8 text-gray-500">Loading project…</p>}><ProjectDetailContent /></Suspense>;
+}
+
+function ProjectDetailContent() {
   const { authenticated } = useRequireAuth();
   const { user: currentUser } = useAuth();
   const { addToast } = useToast();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedTab = searchParams.get("tab");
+  const activeTab: ProjectTab = PROJECT_TABS.find((tab) => tab.id === requestedTab)?.id ?? "overview";
+
+  function selectTab(tab: ProjectTab) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", tab);
+    url.hash = "";
+    router.push(`${url.pathname}${url.search}`, { scroll: false });
+  }
+
+  useEffect(() => {
+    const legacyTabs: Record<string, ProjectTab> = { milestones: "work", "project-tasks": "work", documents: "documents-notes", notes: "documents-notes", invoices: "invoices", expenses: "time-expenses", time: "time-expenses" };
+    const hash = window.location.hash.slice(1);
+    const legacyTab = legacyTabs[hash];
+    if (!legacyTab || searchParams.has("tab")) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", legacyTab);
+    router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
+  }, [router, searchParams]);
   const [project, setProject] = useState<ProjectWithClient | null>(null);
   const [availableProjects, setAvailableProjects] = useState<
     ProjectWithClient[]
@@ -97,6 +124,8 @@ export default function ProjectDetailPage() {
     notes: string;
   } | null>(null);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const nextMilestoneId = milestones.find((milestone) => !milestone.completedAt)?.id;
+  const previousMilestoneId = milestones.filter((milestone) => milestone.completedAt).at(-1)?.id;
   const [projectContacts, setProjectContacts] = useState<
     ProjectContactWithDetails[]
   >([]);
@@ -243,6 +272,11 @@ export default function ProjectDetailPage() {
       .catch(() => {});
   }, [id]);
 
+  useEffect(() => {
+    const hash = window.location.hash.slice(1);
+    if (hash) document.getElementById(hash)?.scrollIntoView({ block: "start" });
+  }, [activeTab, project, milestones.length]);
+
   const loadNotes = useCallback(() => {
     api<ApiListResponse<ProjectNoteWithAuthor>>(
       `/project-notes?projectId=${id}`,
@@ -333,7 +367,7 @@ export default function ProjectDetailPage() {
   >((acc, entry) => {
     const key = entry.task?.id ?? "_none";
     if (!acc[key]) {
-      acc[key] = { name: entry.task?.name ?? "No Task", hours: 0 };
+      acc[key] = { name: entry.task?.name ?? "No Project Task", hours: 0 };
     }
     acc[key].hours += Number(entry.hours);
     return acc;
@@ -351,20 +385,8 @@ export default function ProjectDetailPage() {
     {},
   );
 
-  const taskBudget = tasks.reduce(
-    (acc, task) => {
-      if (!task.countsTowardBudget) {
-        return acc;
-      }
-      if (task.budgetHours == null || Number(task.budgetHours) <= 0) {
-        return acc;
-      }
-      acc.used += byTask[task.id]?.hours ?? 0;
-      acc.total += Number(task.budgetHours);
-      return acc;
-    },
-    { used: 0, total: 0 },
-  );
+  const taskBudget = projectTaskBudget(tasks, entries);
+  const taskBudgetRemaining = taskBudget.total - taskBudget.used;
   const taskBudgetPct =
     taskBudget.total > 0 ? (taskBudget.used / taskBudget.total) * 100 : null;
   const weeklyHours = Array.from(
@@ -493,7 +515,6 @@ export default function ProjectDetailPage() {
         body: JSON.stringify(dto),
       });
       addToast("Time entry added");
-      setShowForm(false);
       loadEntries();
     } catch (err) {
       addToast(
@@ -506,6 +527,7 @@ export default function ProjectDetailPage() {
   }
 
   async function handleDelete(entryId: string) {
+    if (!window.confirm("Delete this time entry? This cannot be undone.")) return;
     try {
       await api(`/time-entries/${entryId}`, { method: "DELETE" });
       addToast("Time entry deleted");
@@ -695,8 +717,8 @@ export default function ProjectDetailPage() {
   }
 
   return (
-    <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
+    <AppShell title={project ? `${project.name}${project.code ? ` - #${project.code}` : ""}` : "Project"}>
+      <div className="max-w-5xl mx-auto md:p-8">
         {error && (
           <p className="text-red-600 bg-red-50 dark:bg-red-900/30 rounded-lg p-4 mb-4">
             {error}
@@ -718,15 +740,15 @@ export default function ProjectDetailPage() {
               </Link>
             </div>
 
-            <div className="flex items-start justify-between mb-8">
+            <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
               <div>
-                <h1 className="text-2xl font-bold">
+                <h1 className="hidden text-2xl font-bold md:block">
+                  {project.name}
                   {project.code && (
-                    <span className="text-gray-400 dark:text-gray-500 font-normal mr-2">
-                      {project.code}
+                    <span className="text-gray-400 dark:text-gray-500 font-normal">
+                      {` - #${project.code}`}
                     </span>
                   )}
-                  {project.name}
                 </h1>
                 <p className="text-gray-500 dark:text-gray-400 mt-1">
                   <Link
@@ -772,6 +794,9 @@ export default function ProjectDetailPage() {
               </div>
             </div>
 
+            <ProjectTabs activeTab={activeTab} onChange={selectTab} />
+
+            <div id="project-panel-overview" role="tabpanel" aria-labelledby="project-tab-overview" hidden={activeTab !== "overview"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
             {project.description && (
               <div className="mb-8">
                 <p>{project.description}</p>
@@ -858,99 +883,181 @@ export default function ProjectDetailPage() {
             {/* ── Project Metrics ──────────────────────────────── */}
             {entries.length > 0 && (
               <div className="mb-10 space-y-6">
-                {/* Financial summary cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                {/* Financial summary */}
+                <div>
                   {currentUser?.isAdmin && (
                     <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
-                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Revenue
-                      </p>
-                      <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
-                        $
-                        {(revenueCents / 100).toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                        {totalBillable.toFixed(1)}h billable
-                      </p>
+                      <h2 className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                        Financial Summary
+                      </h2>
+                      <dl className="mt-3 grid gap-4 sm:grid-cols-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <dt className="text-sm text-gray-600 dark:text-gray-300">
+                            Revenue
+                            <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{totalBillable.toFixed(2)}h billable</span>
+                          </dt>
+                          <dd className="text-lg font-semibold tabular-nums text-gray-900 dark:text-gray-100">{formatCurrency(revenueCents)}</dd>
+                        </div>
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                          <dt className="text-sm text-gray-600 dark:text-gray-300">
+                            Labor Cost
+                            <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{totalHours.toFixed(2)}h total</span>
+                          </dt>
+                          <dd className="text-lg font-semibold tabular-nums text-gray-900 dark:text-gray-100">{formatCurrency(laborCostCents)}</dd>
+                        </div>
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-t border-gray-200 dark:border-gray-700 pt-3 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4">
+                          <dt className="text-sm font-medium text-gray-600 dark:text-gray-300">
+                            Net Profit
+                            {revenueCents > 0 && (
+                              <span className="mt-0.5 block text-xs font-normal text-gray-500 dark:text-gray-400">{((netProfitCents / revenueCents) * 100).toFixed(0)}% margin</span>
+                            )}
+                          </dt>
+                          <dd className={`text-xl font-bold tabular-nums ${netProfitCents >= 0 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`}>
+                            {netProfitCents < 0 ? "−" : ""}{formatCurrency(Math.abs(netProfitCents))}
+                          </dd>
+                        </div>
+                      </dl>
                     </div>
                   )}
-                  {currentUser?.isAdmin && (
-                    <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
-                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Labor Cost
-                      </p>
-                      <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
-                        $
-                        {(laborCostCents / 100).toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                        {totalHours.toFixed(1)}h total
-                      </p>
-                    </div>
-                  )}
-                  {currentUser?.isAdmin && (
-                    <div
-                      className={`rounded-lg border p-4 ${
-                        netProfitCents >= 0
-                          ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20"
-                          : "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
-                      }`}
-                    >
-                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Net Profit
-                      </p>
-                      <p
-                        className={`mt-1 text-xl font-bold tabular-nums ${
-                          netProfitCents >= 0
-                            ? "text-emerald-700 dark:text-emerald-300"
-                            : "text-red-700 dark:text-red-300"
-                        }`}
-                      >
-                        {netProfitCents < 0 ? "−" : ""}$
-                        {(Math.abs(netProfitCents) / 100).toLocaleString(
-                          undefined,
-                          {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          },
-                        )}
-                      </p>
-                      {revenueCents > 0 && (
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                          {((netProfitCents / revenueCents) * 100).toFixed(0)}%
-                          margin
-                        </p>
+
+                </div>
+
+                {currentUser?.isAdmin && (project.budgetCents != null || project.budgetHours != null || taskBudgetPct != null) && (
+                  <section aria-labelledby="project-budgets-heading">
+                    <h2 id="project-budgets-heading" className="mb-3 text-lg font-semibold">Budgets</h2>
+                    <div className={`grid items-start gap-4 ${taskBudgetPct != null && (project.budgetCents != null || project.budgetHours != null) ? "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : ""}`}>
+                      {(project.budgetCents != null || project.budgetHours != null) && (
+                        <div className="space-y-4">
+                          {project.budgetCents != null && (
+                            <div
+                              className={`rounded-lg border p-4 ${
+                                budgetPct != null && budgetPct >= 100
+                                  ? "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
+                                  : budgetPct != null && budgetPct >= 90
+                                    ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20"
+                                    : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+                              }`}
+                            >
+                              <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                                Project Budget (CAD)
+                              </p>
+                              <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
+                                {formatCurrency(budgetUsedCents)} /{" "}
+                                {formatCurrency(project.budgetCents)}
+                              </p>
+                              {budgetRemainingCents != null && (
+                                <p
+                                  className={`mt-1 text-sm font-medium tabular-nums ${
+                                    budgetRemainingCents < 0
+                                      ? "text-red-700 dark:text-red-300"
+                                      : "text-emerald-700 dark:text-emerald-300"
+                                  }`}
+                                >
+                                  {formatCurrency(Math.abs(budgetRemainingCents))}{" "}
+                                  {budgetRemainingCents < 0 ? "over budget" : "remaining"}
+                                </p>
+                          )}
+                      {budgetPct != null && (
+                        <div className="mt-4">
+                          <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
+                            <div
+                              className={`h-1.5 rounded-full ${
+                                budgetPct >= 90
+                                  ? "bg-red-500"
+                                  : budgetPct >= 70
+                                    ? "bg-amber-500"
+                                    : "bg-emerald-500"
+                              }`}
+                              style={{ width: `${budgetPct}%` }}
+                            />
+                          </div>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                            {budgetPct.toFixed(0)}% used
+                          </p>
+                        </div>
                       )}
                     </div>
-                  )}
-                  {currentUser?.isAdmin && taskBudgetPct != null && (
-                    <div
-                      className={`rounded-lg border p-4 ${
-                        taskBudgetPct < 90
-                          ? "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-                          : taskBudgetPct < 100
-                            ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20"
-                            : "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
-                      }`}
-                    >
-                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Task Budget
+                )}
+                          {project.budgetHours != null && (
+                            <div
+                              className={`rounded-lg border p-4 ${
+                                budgetHoursRemaining != null &&
+                                budgetHoursRemaining >= 0
+                                  ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20"
+                                  : "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
+                              }`}
+                            >
+                              <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                                Project Hours
+                              </p>
+                              <p
+                                className={`mt-1 text-xl font-bold tabular-nums ${
+                                  budgetHoursRemaining != null &&
+                                  budgetHoursRemaining >= 0
+                                    ? "text-emerald-700 dark:text-emerald-300"
+                                    : "text-red-700 dark:text-red-300"
+                                }`}
+                              >
+                                {budgetHoursRemaining != null
+                                  ? `${Math.abs(budgetHoursRemaining).toFixed(2)}h ${budgetHoursRemaining < 0 ? "over budget" : "remaining"}`
+                                  : "—"}
+                              </p>
+                              <p className="mt-1 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                                Total: {budgetedHours.toFixed(2)} / {Number(project.budgetHours).toFixed(2)}h used
+                              </p>
+                              {budgetHoursPct != null && (
+                                <div className="mt-2">
+                                  <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
+                                    <div
+                                      className={`h-1.5 rounded-full ${
+                                        budgetHoursPct >= 90
+                                          ? "bg-red-500"
+                                          : budgetHoursPct >= 70
+                                            ? "bg-amber-500"
+                                            : "bg-emerald-500"
+                                      }`}
+                                      style={{ width: `${budgetHoursPct}%` }}
+                                    />
+                                  </div>
+                                  <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                                    {budgetHoursPct.toFixed(0)}% used
+                                  </p>
+                                </div>
+                          )}
+                    </div>
+                )}
+                        </div>
+                      )}
+                      {taskBudgetPct != null && (
+                        <div
+                          className={`rounded-lg border p-4 ${
+                            taskBudgetPct < 90
+                              ? "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+                              : taskBudgetPct < 100
+                                ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20"
+                                : "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
+                          }`}
+                        >
+                          <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
+                            Project Task Hours
+                          </p>
+                          {taskBudget.people.length > 0 ? (
+                            <dl className="mt-3 space-y-2 text-sm">
+                              {taskBudget.people.map((person) => (
+                                <div key={person.id} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                                  <dt className="min-w-0 break-words text-gray-600 dark:text-gray-300">{person.name}</dt>
+                                  <dd className="shrink-0 font-semibold tabular-nums text-gray-900 dark:text-gray-100">{person.hours.toFixed(2)}h used</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          ) : (
+                            <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">No hours used yet.</p>
+                          )}
+                      <p className={`mt-3 text-xs tabular-nums ${taskBudgetPct >= 100 ? "text-red-700 dark:text-red-300" : "text-gray-500 dark:text-gray-400"}`}>
+                        Total: {taskBudget.used.toFixed(2)} / {taskBudget.total.toFixed(2)}h
                       </p>
-                      <p
-                        className={`mt-1 text-xl font-bold tabular-nums ${
-                          taskBudgetPct >= 100
-                            ? "text-red-700 dark:text-red-300"
-                            : "text-gray-900 dark:text-gray-100"
-                        }`}
-                      >
-                        {taskBudget.used.toFixed(1)} /{" "}
-                        {taskBudget.total.toFixed(1)}h
+                      <p className={`mt-1 text-sm font-semibold tabular-nums ${taskBudgetRemaining < 0 ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+                        {Math.abs(taskBudgetRemaining).toFixed(2)}h {taskBudgetRemaining < 0 ? "over budget" : "remaining"}
                       </p>
                       <div className="mt-2">
                         <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
@@ -973,97 +1080,8 @@ export default function ProjectDetailPage() {
                       </div>
                     </div>
                   )}
-                </div>
-
-                {/* Admin: dollar budget row */}
-                {currentUser?.isAdmin && project.budgetCents != null && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                    <div
-                      className={`rounded-lg border p-4 ${
-                        budgetPct != null && budgetPct >= 100
-                          ? "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
-                          : budgetPct != null && budgetPct >= 90
-                            ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20"
-                            : "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-                      }`}
-                    >
-                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Dollar Budget
-                      </p>
-                      <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
-                        {formatCurrency(budgetUsedCents)} /{" "}
-                        {formatCurrency(project.budgetCents)}
-                      </p>
-                      {budgetPct != null && (
-                        <div className="mt-4">
-                          <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
-                            <div
-                              className={`h-1.5 rounded-full ${
-                                budgetPct >= 90
-                                  ? "bg-red-500"
-                                  : budgetPct >= 70
-                                    ? "bg-amber-500"
-                                    : "bg-emerald-500"
-                              }`}
-                              style={{ width: `${budgetPct}%` }}
-                            />
-                          </div>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                            {budgetPct.toFixed(0)}% used
-                          </p>
-                        </div>
-                      )}
                     </div>
-                  </div>
-                )}
-
-                {/* Admin: hours budget row */}
-                {currentUser?.isAdmin && project.budgetHours != null && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                    <div
-                      className={`rounded-lg border p-4 ${
-                        budgetHoursRemaining != null &&
-                        budgetHoursRemaining >= 0
-                          ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20"
-                          : "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
-                      }`}
-                    >
-                      <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                        Hours Remaining
-                      </p>
-                      <p
-                        className={`mt-1 text-xl font-bold tabular-nums ${
-                          budgetHoursRemaining != null &&
-                          budgetHoursRemaining >= 0
-                            ? "text-emerald-700 dark:text-emerald-300"
-                            : "text-red-700 dark:text-red-300"
-                        }`}
-                      >
-                        {budgetHoursRemaining != null
-                          ? `${budgetHoursRemaining < 0 ? "−" : ""}${Math.abs(budgetHoursRemaining).toFixed(1)} / ${Number(project.budgetHours).toFixed(1)}h`
-                          : "—"}
-                      </p>
-                      {budgetHoursPct != null && (
-                        <div className="mt-2">
-                          <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
-                            <div
-                              className={`h-1.5 rounded-full ${
-                                budgetHoursPct >= 90
-                                  ? "bg-red-500"
-                                  : budgetHoursPct >= 70
-                                    ? "bg-amber-500"
-                                    : "bg-emerald-500"
-                              }`}
-                              style={{ width: `${budgetHoursPct}%` }}
-                            />
-                          </div>
-                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                            {budgetHoursPct.toFixed(0)}% used
-                          </p>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  </section>
                 )}
 
                 {/* Employee: budget % only */}
@@ -1268,378 +1286,288 @@ export default function ProjectDetailPage() {
                   </div>
                 )}
 
-                {/* ── Notes ─────────────────────────────────────────── */}
-                <section className="mb-10">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-lg font-semibold">Notes</h2>
-                    {!addingNote && (
-                      <button
-                        onClick={() => setAddingNote(true)}
-                        className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors"
-                      >
-                        + Note
-                      </button>
-                    )}
-                  </div>
-
-                  {addingNote && (
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (!newNoteContent.trim()) return;
-                        setSavingNote(true);
-                        try {
-                          await api<ApiResponse<ProjectNoteWithAuthor>>(
-                            "/project-notes",
-                            {
-                              method: "POST",
-                              body: JSON.stringify({
-                                projectId: id,
-                                userId: currentUser!.id,
-                                content: newNoteContent.trim(),
-                              }),
-                            },
-                          );
-                          setNewNoteContent("");
-                          setAddingNote(false);
-                          loadNotes();
-                        } catch {
-                          addToast("Failed to save note", "error");
-                        } finally {
-                          setSavingNote(false);
-                        }
-                      }}
-                      className="mb-4"
-                    >
-                      <textarea
-                        value={newNoteContent}
-                        onChange={(e) => setNewNoteContent(e.target.value)}
-                        placeholder="Add a note…"
-                        rows={3}
-                        autoFocus
-                        className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
-                      />
-                      <div className="flex justify-end gap-2 mt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddingNote(false);
-                            setNewNoteContent("");
-                          }}
-                          className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={savingNote || !newNoteContent.trim()}
-                          className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-                        >
-                          {savingNote ? "Saving…" : "Save"}
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
-                    {notes.length === 0 ? (
-                      <p className="text-sm text-gray-400 dark:text-gray-500">
-                        No notes yet.
-                      </p>
-                    ) : (
-                      <div className="space-y-4">
-                        {notes.map((note) => {
-                          const isEdited =
-                            new Date(note.updatedAt).getTime() -
-                              new Date(note.createdAt).getTime() >
-                            2000;
-                          const isEditing = editingNoteId === note.id;
-                          const canEdit = currentUser?.id === note.userId;
-                          const canDelete =
-                            currentUser?.isAdmin ||
-                            currentUser?.id === note.userId;
-
-                          return (
-                            <div
-                              key={note.id}
-                              className="border-l-2 border-emerald-500 pl-3 py-0.5"
-                            >
-                              {isEditing ? (
-                                <div className="space-y-2">
-                                  <textarea
-                                    value={editingNoteContent}
-                                    onChange={(e) =>
-                                      setEditingNoteContent(e.target.value)
-                                    }
-                                    rows={3}
-                                    autoFocus
-                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
-                                  />
-                                  <div className="flex gap-2">
-                                    <button
-                                      onClick={async () => {
-                                        if (!editingNoteContent.trim()) return;
-                                        try {
-                                          await api<
-                                            ApiResponse<ProjectNoteWithAuthor>
-                                          >(`/project-notes/${note.id}`, {
-                                            method: "PUT",
-                                            body: JSON.stringify({
-                                              content:
-                                                editingNoteContent.trim(),
-                                            }),
-                                          });
-                                          setEditingNoteId(null);
-                                          loadNotes();
-                                        } catch {
-                                          addToast(
-                                            "Failed to update note",
-                                            "error",
-                                          );
-                                        }
-                                      }}
-                                      className="rounded-lg bg-emerald-600 px-3 py-1 text-xs text-white font-medium hover:bg-emerald-700 transition-colors"
-                                    >
-                                      Save
-                                    </button>
-                                    <button
-                                      onClick={() => setEditingNoteId(null)}
-                                      className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap mb-1">
-                                  {note.content}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500 ml-2">
-                                <span className="font-medium text-gray-500 dark:text-gray-400">
-                                  {note.author.name}
-                                </span>
-                                <span>·</span>
-                                {isEdited ? (
-                                  <span className="italic">
-                                    edited{" "}
-                                    <time dateTime={note.updatedAt}>
-                                      {new Date(
-                                        note.updatedAt,
-                                      ).toLocaleString()}
-                                    </time>
-                                  </span>
-                                ) : (
-                                  <time dateTime={note.createdAt}>
-                                    {new Date(note.createdAt).toLocaleString()}
-                                  </time>
-                                )}
-                                {(canEdit || canDelete) && !isEditing && (
-                                  <>
-                                    <span>·</span>
-                                    {canEdit && (
-                                      <button
-                                        onClick={() => {
-                                          setEditingNoteId(note.id);
-                                          setEditingNoteContent(note.content);
-                                        }}
-                                        className="hover:text-gray-600 dark:hover:text-gray-200 transition-colors bg-transparent"
-                                      >
-                                        edit
-                                      </button>
-                                    )}
-                                    {canEdit && canDelete && <span>·</span>}
-                                    {canDelete && (
-                                      <button
-                                        onClick={async () => {
-                                          try {
-                                            await api(
-                                              `/project-notes/${note.id}`,
-                                              {
-                                                method: "DELETE",
-                                              },
-                                            );
-                                            loadNotes();
-                                          } catch {
-                                            addToast(
-                                              "Failed to delete note",
-                                              "error",
-                                            );
-                                          }
-                                        }}
-                                        className="hover:text-red-500 transition-colors bg-transparent"
-                                      >
-                                        delete
-                                      </button>
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </section>
-                {/* Milestones */}
-                {milestones.length > 0 && (
-                  <section className="mb-10">
-                    <h2 className="text-lg font-semibold mb-4">Milestones</h2>
-                    <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
-                      <div className="space-y-2">
-                        {milestones.map((m) => (
-                          <div
-                            key={m.id}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <span className="text-sm">{m.name}</span>
-                            {m.date ? (
-                              <span className="text-sm text-gray-500 dark:text-gray-400 tabular-nums">
-                                {formatDateString(m.date, undefined, "en-CA")}
-                              </span>
-                            ) : (
-                              <span className="text-sm text-gray-400">—</span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </section>
-                )}
               </div>
             )}
+            </div>
 
-            {/* ── Documents ────────────────────────────────────── */}
-            <section className="mb-10">
-              <h2 className="text-lg font-semibold mb-4">Documents</h2>
-
-              {/* Upload dropzones per category */}
-              {project.code && (
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mb-6">
-                  {DOCUMENT_CATEGORIES.map((cat) => (
-                    <CategoryDropzone
-                      key={cat}
-                      category={cat}
-                      projectId={id}
-                      documents={documents.filter((d) => d.category === cat)}
-                      onUploadComplete={loadDocuments}
-                      onDelete={handleDocDelete}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {currentUser?.isAdmin && !project.code && (
-                <div className="mb-6 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800/50 p-6 text-center text-sm text-gray-500 dark:text-gray-400">
-                  Set a project code on the{" "}
-                  <Link
-                    href={`/projects/${id}/edit`}
-                    className="text-emerald-600 hover:underline"
-                  >
-                    edit page
-                  </Link>{" "}
-                  to enable file uploads with organized Drive folders.
-                </div>
-              )}
-
-              {/* Uncategorized documents */}
-              {documents.filter((d) => !d.category).length > 0 && (
-                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden divide-y divide-gray-100 dark:divide-gray-700/50">
-                  {documents
-                    .filter((d) => !d.category)
-                    .map((doc) => (
-                      <DocumentRow
-                        key={doc.id}
-                        doc={doc}
-                        onDelete={handleDocDelete}
-                      />
-                    ))}
-                </div>
-              )}
-            </section>
-
-            {/* ── User Expenses ─────────────────────────────────── */}
-            <section className="mb-10">
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-lg font-semibold">Invoices</h2>
-                {currentUser?.isAdmin && (
-                  <Link
-                    href="/invoices"
-                    className="text-sm text-emerald-600 dark:text-emerald-400 hover:underline"
-                  >
-                    New invoice
-                  </Link>
-                )}
+            <div id="project-panel-work" role="tabpanel" aria-labelledby="project-tab-work" hidden={activeTab !== "work"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+            <section id="project-tasks" className="mb-10">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold">Project Tasks</h2>
+                {currentUser?.isAdmin && <Link href={`/projects/${id}/edit#project-tasks`} className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400">Manage Project Tasks</Link>}
               </div>
-
-              {invoices.length === 0 ? (
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  No invoices yet for this project.
-                </p>
-              ) : (
-                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
+              {/* ── Summary by Task ── */}
+              {tasks.length > 0 && (
+                <div className="mb-6 overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
                         <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Period
+                          Project Task
                         </th>
                         <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Total
+                          Logged
                         </th>
-                        <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Status
+                        <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                          Budget
                         </th>
-                        <th className="px-4 py-2.5">
-                          <span className="sr-only">Open</span>
+                        <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                          Remaining
                         </th>
                       </tr>
                     </thead>
                     <tbody>
-                      {invoices.map((inv) => (
-                        <tr
-                          key={inv.id}
-                          className="border-b border-gray-100 dark:border-gray-700/50 last:border-0"
-                        >
-                          <td className="px-4 py-2.5 tabular-nums text-gray-600 dark:text-gray-300">
-                            {formatDateString(
-                              inv.periodStart,
-                              undefined,
-                              "en-CA",
-                            )}{" "}
-                            –{" "}
-                            {formatDateString(
-                              inv.periodEnd,
-                              undefined,
-                              "en-CA",
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums font-medium">
-                            ${(Number(inv.totalCents) / 100).toFixed(2)}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <span className="rounded-full bg-gray-100 dark:bg-gray-700 px-2.5 py-1 text-xs font-medium capitalize text-gray-700 dark:text-gray-300">
-                              {inv.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-right">
-                            <Link
-                              href={`/invoices/${inv.id}`}
-                              className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline"
+                      {tasks.map((t) => {
+                        const logged = byTask[t.id]?.hours ?? 0;
+                        const budget =
+                          t.countsTowardBudget && t.budgetHours != null
+                            ? Number(t.budgetHours)
+                            : null;
+                        const remaining =
+                          budget != null ? budget - logged : null;
+                        const isExpanded = expandedTaskId === t.id;
+                        const userBudgets = taskUserBudgets[t.id] ?? [];
+                        const taskUserHours = byTaskUser[t.id] ?? {};
+                        const hasPerPersonData =
+                          userBudgets.length > 0 ||
+                          Object.keys(taskUserHours).length > 0;
+                        return (
+                          <Fragment key={t.id}>
+                            <tr
+                              className="border-b border-gray-100 dark:border-gray-700/50"
                             >
-                              View
-                            </Link>
+                              <td className="px-4 py-2.5">
+                                <div className="flex items-center gap-2">
+                                  {hasPerPersonData && (
+                                    <button
+                                      onClick={() =>
+                                        setExpandedTaskId(
+                                          isExpanded ? null : t.id,
+                                        )
+                                      }
+                                      className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+                                      aria-label={
+                                        isExpanded ? "Collapse" : "Expand"
+                                      }
+                                    >
+                                      <svg
+                                        xmlns="http://www.w3.org/2000/svg"
+                                        viewBox="0 0 20 20"
+                                        fill="currentColor"
+                                        className={`h-4 w-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
+                                      >
+                                        <path
+                                          fillRule="evenodd"
+                                          d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
+                                          clipRule="evenodd"
+                                        />
+                                      </svg>
+                                    </button>
+                                  )}
+                                  {!hasPerPersonData && (
+                                    <span className="w-4 inline-block" />
+                                  )}
+                                  <span>{t.name}</span>
+                                  {!t.countsTowardBudget && (
+                                    <span className="rounded bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                      Budget exempt
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-4 py-2.5 text-right tabular-nums">
+                                {logged.toFixed(2)}
+                              </td>
+                              <td className="px-4 py-2.5 text-right tabular-nums">
+                                {t.countsTowardBudget
+                                  ? budget != null
+                                    ? budget.toFixed(2)
+                                    : "—"
+                                  : "Excluded"}
+                              </td>
+                              <td
+                                className={`px-4 py-2.5 text-right tabular-nums font-medium ${
+                                  remaining != null && remaining < 0
+                                    ? "text-red-600 dark:text-red-400"
+                                    : ""
+                                }`}
+                              >
+                                {t.countsTowardBudget && remaining != null
+                                  ? remaining.toFixed(2)
+                                  : "—"}
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr
+                                className="border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/30"
+                              >
+                                <td colSpan={4} className="px-8 py-3">
+                                  <table className="w-full text-xs">
+                                    <thead>
+                                      <tr className="border-b border-gray-200 dark:border-gray-600">
+                                        <th className="text-left pb-2 font-medium text-gray-400 dark:text-gray-500">
+                                          Person
+                                        </th>
+                                        <th className="text-right pb-2 font-medium text-gray-400 dark:text-gray-500">
+                                          Logged
+                                        </th>
+                                        <th className="text-right pb-2 font-medium text-gray-400 dark:text-gray-500">
+                                          Budget
+                                        </th>
+                                        <th className="text-right pb-2 font-medium text-gray-400 dark:text-gray-500">
+                                          Remaining
+                                        </th>
+                                      </tr>
+                                    </thead>
+                                    <tbody>
+                                      {(() => {
+                                        const allUserIds = Array.from(
+                                          new Set([
+                                            ...Object.keys(taskUserHours),
+                                            ...userBudgets.map(
+                                              (ub) => ub.userId,
+                                            ),
+                                          ]),
+                                        );
+                                        return allUserIds.map((uid) => {
+                                          const ub = userBudgets.find(
+                                            (b) => b.userId === uid,
+                                          );
+                                          const userLogged =
+                                            taskUserHours[uid] ?? 0;
+                                          const userBudgetHours =
+                                            ub?.budgetHours != null
+                                              ? Number(ub.budgetHours)
+                                              : null;
+                                          const userRemaining =
+                                            userBudgetHours != null
+                                              ? userBudgetHours - userLogged
+                                              : null;
+                                          const userName =
+                                            ub?.user.name ??
+                                            users.find((u) => u.id === uid)
+                                              ?.name ??
+                                            "Unknown";
+                                          return (
+                                            <tr
+                                              key={uid}
+                                              className="border-b border-gray-100 dark:border-gray-700/50 last:border-0"
+                                            >
+                                              <td className="py-1.5 text-gray-600 dark:text-gray-300">
+                                                {userName}
+                                              </td>
+                                              <td className="py-1.5 text-right tabular-nums text-gray-600 dark:text-gray-300">
+                                                {userLogged.toFixed(2)}
+                                              </td>
+                                              <td className="py-1.5 text-right tabular-nums text-gray-600 dark:text-gray-300">
+                                                {userBudgetHours != null
+                                                  ? userBudgetHours.toFixed(2)
+                                                  : "—"}
+                                              </td>
+                                              <td
+                                                className={`py-1.5 text-right tabular-nums font-medium ${
+                                                  userRemaining != null &&
+                                                  userRemaining < 0
+                                                    ? "text-red-600 dark:text-red-400"
+                                                    : "text-gray-600 dark:text-gray-300"
+                                                }`}
+                                              >
+                                                {userRemaining != null
+                                                  ? userRemaining.toFixed(2)
+                                                  : "—"}
+                                              </td>
+                                            </tr>
+                                          );
+                                        });
+                                      })()}
+                                    </tbody>
+                                  </table>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                      {byTask["_none"] && (
+                        <tr className="border-b border-gray-100 dark:border-gray-700/50">
+                          <td className="px-4 py-2.5 text-gray-500 dark:text-gray-400 italic">
+                            No Project Task
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">
+                            {byTask["_none"].hours.toFixed(2)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">
+                            —
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums">
+                            —
                           </td>
                         </tr>
-                      ))}
+                      )}
                     </tbody>
                   </table>
                 </div>
               )}
-            </section>
 
-            <section className="mb-10">
+              {tasks.length === 0 && <p className="text-sm text-gray-500 dark:text-gray-400">No project tasks yet.</p>}
+            </section>
+                {/* Milestones */}
+                {milestones.length > 0 && (
+                  <section id="milestones" className="mb-10 scroll-mt-6">
+                    <h2 className="text-lg font-semibold mb-4">Milestones</h2>
+                    <div className="relative overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+                      <table className="w-full min-w-[36rem] table-fixed text-sm">
+                        <thead>
+                          <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
+                            <th scope="col" className="px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400">Milestone</th>
+                            <th scope="col" className="w-36 whitespace-nowrap px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400">Due date</th>
+                            <th scope="col" className="w-36 whitespace-nowrap px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400">Completed date</th>
+                            <th scope="col" className="w-36 px-4 py-2.5"><span className="sr-only">Actions</span></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {milestones.map((m) => (
+                            <tr key={m.id} className="border-b border-gray-100 dark:border-gray-700/50 last:border-0">
+                              <td className={`break-words px-4 py-2.5 ${m.completedAt ? "text-gray-500 dark:text-gray-400" : ""}`}>
+                                <span className="flex items-center gap-2">
+                                  {m.completedAt && (
+                                    <>
+                                      <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5 shrink-0">
+                                        <path d="m4 10 4 4 8-8" strokeLinecap="round" strokeLinejoin="round" />
+                                      </svg>
+                                      <span className="sr-only">Completed: </span>
+                                    </>
+                                  )}
+                                  {m.name}
+                                </span>
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-2.5 text-left tabular-nums text-gray-500 dark:text-gray-400">
+                                {m.date ? formatDateString(m.date, undefined, "en-CA") : "—"}
+                              </td>
+                              <td className="whitespace-nowrap px-4 py-2.5 text-left tabular-nums text-gray-500 dark:text-gray-400">
+                                {m.completedAt ? <time dateTime={m.completedAt}>{new Date(m.completedAt).toLocaleDateString("en-CA")}</time> : "—"}
+                              </td>
+                              <td className="px-4 py-2.5 text-right">
+                                <MilestoneStatus
+                                  milestone={m}
+                                  canComplete={nextMilestoneId === m.id}
+                                  canReopen={previousMilestoneId === m.id}
+                                  canManage={Boolean(currentUser?.isAdmin)}
+                                  onChange={(updated) => setMilestones((items) => items.map((item) => item.id === updated.id ? updated : item))}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+                {milestones.length === 0 && <p className="mb-8 text-sm text-gray-500 dark:text-gray-400">No milestones yet.</p>}
+            </div>
+
+            <div id="project-panel-time-expenses" role="tabpanel" aria-labelledby="project-tab-time-expenses" hidden={activeTab !== "time-expenses"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+            <section id="expenses" className="mb-10">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold">Expenses</h2>
                 <button
@@ -2154,7 +2082,7 @@ export default function ProjectDetailPage() {
             </section>
 
             {/* ── Time Tracking ────────────────────────────────── */}
-            <section>
+            <section id="time">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold">Time Tracking</h2>
                 <button
@@ -2171,11 +2099,11 @@ export default function ProjectDetailPage() {
                   onSubmit={handleSubmit}
                   className="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 grid gap-4 sm:grid-cols-2"
                 >
-                  <div>
-                    <label className="block text-sm font-medium mb-1">
-                      Employee <span className="text-red-500">*</span>
-                    </label>
-                    {currentUser?.isAdmin ? (
+                  {currentUser?.isAdmin && (
+                    <div>
+                      <label className="block text-sm font-medium mb-1">
+                        Employee <span className="text-red-500">*</span>
+                      </label>
                       <select
                         name="userId"
                         required
@@ -2189,22 +2117,18 @@ export default function ProjectDetailPage() {
                           </option>
                         ))}
                       </select>
-                    ) : (
-                      <p className="rounded-lg border border-gray-300 px-3 py-2 text-sm bg-gray-50 dark:bg-gray-700 dark:border-gray-600">
-                        {currentUser?.name}
-                      </p>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   <div>
                     <label className="block text-sm font-medium mb-1">
-                      Task
+                      Project Task
                     </label>
                     <select
                       name="taskId"
                       className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                     >
-                      <option value="">No task</option>
+                      <option value="">No project task</option>
                       {tasks.map((t) => (
                         <option key={t.id} value={t.id}>
                           {t.name}
@@ -2325,221 +2249,6 @@ export default function ProjectDetailPage() {
                 </div>
               )}
 
-              {/* ── Summary by Task ── */}
-              {tasks.length > 0 && entries.length > 0 && (
-                <div className="mb-6 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
-                        <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Task
-                        </th>
-                        <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Logged
-                        </th>
-                        <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Budget
-                        </th>
-                        <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                          Remaining
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tasks.map((t) => {
-                        const logged = byTask[t.id]?.hours ?? 0;
-                        const budget =
-                          t.countsTowardBudget && t.budgetHours != null
-                            ? Number(t.budgetHours)
-                            : null;
-                        const remaining =
-                          budget != null ? budget - logged : null;
-                        const isExpanded = expandedTaskId === t.id;
-                        const userBudgets = taskUserBudgets[t.id] ?? [];
-                        const taskUserHours = byTaskUser[t.id] ?? {};
-                        const hasPerPersonData =
-                          userBudgets.length > 0 ||
-                          Object.keys(taskUserHours).length > 0;
-                        return (
-                          <>
-                            <tr
-                              key={t.id}
-                              className="border-b border-gray-100 dark:border-gray-700/50"
-                            >
-                              <td className="px-4 py-2.5">
-                                <div className="flex items-center gap-2">
-                                  {hasPerPersonData && (
-                                    <button
-                                      onClick={() =>
-                                        setExpandedTaskId(
-                                          isExpanded ? null : t.id,
-                                        )
-                                      }
-                                      className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-                                      aria-label={
-                                        isExpanded ? "Collapse" : "Expand"
-                                      }
-                                    >
-                                      <svg
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        viewBox="0 0 20 20"
-                                        fill="currentColor"
-                                        className={`h-4 w-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                                      >
-                                        <path
-                                          fillRule="evenodd"
-                                          d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
-                                          clipRule="evenodd"
-                                        />
-                                      </svg>
-                                    </button>
-                                  )}
-                                  {!hasPerPersonData && (
-                                    <span className="w-4 inline-block" />
-                                  )}
-                                  <span>{t.name}</span>
-                                  {!t.countsTowardBudget && (
-                                    <span className="rounded bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                                      Budget exempt
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="px-4 py-2.5 text-right tabular-nums">
-                                {logged.toFixed(2)}
-                              </td>
-                              <td className="px-4 py-2.5 text-right tabular-nums">
-                                {t.countsTowardBudget
-                                  ? budget != null
-                                    ? budget.toFixed(2)
-                                    : "—"
-                                  : "Excluded"}
-                              </td>
-                              <td
-                                className={`px-4 py-2.5 text-right tabular-nums font-medium ${
-                                  remaining != null && remaining < 0
-                                    ? "text-red-600 dark:text-red-400"
-                                    : ""
-                                }`}
-                              >
-                                {t.countsTowardBudget && remaining != null
-                                  ? remaining.toFixed(2)
-                                  : "—"}
-                              </td>
-                            </tr>
-                            {isExpanded && (
-                              <tr
-                                key={`${t.id}-detail`}
-                                className="border-b border-gray-100 dark:border-gray-700/50 bg-gray-50 dark:bg-gray-800/30"
-                              >
-                                <td colSpan={4} className="px-8 py-3">
-                                  <table className="w-full text-xs">
-                                    <thead>
-                                      <tr className="border-b border-gray-200 dark:border-gray-600">
-                                        <th className="text-left pb-2 font-medium text-gray-400 dark:text-gray-500">
-                                          Person
-                                        </th>
-                                        <th className="text-right pb-2 font-medium text-gray-400 dark:text-gray-500">
-                                          Logged
-                                        </th>
-                                        <th className="text-right pb-2 font-medium text-gray-400 dark:text-gray-500">
-                                          Budget
-                                        </th>
-                                        <th className="text-right pb-2 font-medium text-gray-400 dark:text-gray-500">
-                                          Remaining
-                                        </th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {(() => {
-                                        const allUserIds = Array.from(
-                                          new Set([
-                                            ...Object.keys(taskUserHours),
-                                            ...userBudgets.map(
-                                              (ub) => ub.userId,
-                                            ),
-                                          ]),
-                                        );
-                                        return allUserIds.map((uid) => {
-                                          const ub = userBudgets.find(
-                                            (b) => b.userId === uid,
-                                          );
-                                          const userLogged =
-                                            taskUserHours[uid] ?? 0;
-                                          const userBudgetHours =
-                                            ub?.budgetHours != null
-                                              ? Number(ub.budgetHours)
-                                              : null;
-                                          const userRemaining =
-                                            userBudgetHours != null
-                                              ? userBudgetHours - userLogged
-                                              : null;
-                                          const userName =
-                                            ub?.user.name ??
-                                            users.find((u) => u.id === uid)
-                                              ?.name ??
-                                            "Unknown";
-                                          return (
-                                            <tr
-                                              key={uid}
-                                              className="border-b border-gray-100 dark:border-gray-700/50 last:border-0"
-                                            >
-                                              <td className="py-1.5 text-gray-600 dark:text-gray-300">
-                                                {userName}
-                                              </td>
-                                              <td className="py-1.5 text-right tabular-nums text-gray-600 dark:text-gray-300">
-                                                {userLogged.toFixed(2)}
-                                              </td>
-                                              <td className="py-1.5 text-right tabular-nums text-gray-600 dark:text-gray-300">
-                                                {userBudgetHours != null
-                                                  ? userBudgetHours.toFixed(2)
-                                                  : "—"}
-                                              </td>
-                                              <td
-                                                className={`py-1.5 text-right tabular-nums font-medium ${
-                                                  userRemaining != null &&
-                                                  userRemaining < 0
-                                                    ? "text-red-600 dark:text-red-400"
-                                                    : "text-gray-600 dark:text-gray-300"
-                                                }`}
-                                              >
-                                                {userRemaining != null
-                                                  ? userRemaining.toFixed(2)
-                                                  : "—"}
-                                              </td>
-                                            </tr>
-                                          );
-                                        });
-                                      })()}
-                                    </tbody>
-                                  </table>
-                                </td>
-                              </tr>
-                            )}
-                          </>
-                        );
-                      })}
-                      {byTask["_none"] && (
-                        <tr className="border-b border-gray-100 dark:border-gray-700/50">
-                          <td className="px-4 py-2.5 text-gray-500 dark:text-gray-400 italic">
-                            No Task
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums">
-                            {byTask["_none"].hours.toFixed(2)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums">
-                            —
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums">
-                            —
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
               {/* ── Individual Entries ── */}
               {(() => {
                 const visibleEntries = currentUser?.isAdmin
@@ -2559,7 +2268,7 @@ export default function ProjectDetailPage() {
                             Date
                           </th>
                           <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
-                            Task
+                            Project Task
                           </th>
                           <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
                             Employee
@@ -2616,7 +2325,7 @@ export default function ProjectDetailPage() {
                                   }
                                   className="w-full rounded border border-gray-300 px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                 >
-                                  <option value="">No task</option>
+                                  <option value="">No project task</option>
                                   {tasks.map((t) => (
                                     <option key={t.id} value={t.id}>
                                       {t.name}
@@ -2716,10 +2425,14 @@ export default function ProjectDetailPage() {
                           ) : (
                             <tr
                               key={entry.id}
-                              className="border-b border-gray-100 dark:border-gray-700/50 last:border-0"
+                              className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0"
                             >
                               <td className="px-4 py-2.5 whitespace-nowrap">
-                                {formatDateString(entry.date)}
+                                {canManageEntry && movingEntryId !== entry.id ? (
+                                  <button type="button" onClick={() => startEditEntry(entry)} className="row-link text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label={`Open time entry for ${entry.user.name} on ${formatDateString(entry.date)}`}>
+                                    {formatDateString(entry.date)}
+                                  </button>
+                                ) : formatDateString(entry.date)}
                               </td>
                               <td className="px-4 py-2.5 text-gray-600 dark:text-gray-300">
                                 {entry.task?.name || "—"}
@@ -2747,13 +2460,12 @@ export default function ProjectDetailPage() {
                                         onChange={(e) =>
                                           setMoveProjectId(e.target.value)
                                         }
-                                        className="max-w-48 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                        className="max-w-48 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                       >
                                         <option value="">Move to...</option>
                                         {moveProjects.map((p) => (
                                           <option key={p.id} value={p.id}>
-                                            {p.code ? `[${p.code}] ` : ""}
-                                            {p.name}
+                                            {p.name}{p.code ? ` - #${p.code}` : ""}
                                           </option>
                                         ))}
                                       </select>
@@ -2780,22 +2492,6 @@ export default function ProjectDetailPage() {
                                     </span>
                                   ) : (
                                     <>
-                                      {canManageEntry && (
-                                        <button
-                                          onClick={() => startEditEntry(entry)}
-                                          className="text-gray-400 hover:text-emerald-600 transition-colors"
-                                          aria-label="Edit entry"
-                                        >
-                                          <svg
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            viewBox="0 0 20 20"
-                                            fill="currentColor"
-                                            className="h-4 w-4"
-                                          >
-                                            <path d="M2.695 14.763l-1.262 3.154a.5.5 0 0 0 .65.65l3.155-1.262a4 4 0 0 0 1.343-.885L17.5 5.5a2.121 2.121 0 0 0-3-3L3.58 13.42a4 4 0 0 0-.885 1.343Z" />
-                                          </svg>
-                                        </button>
-                                      )}
                                       {canManageEntry && (
                                         <button
                                           onClick={() => handleDelete(entry.id)}
@@ -2838,6 +2534,348 @@ export default function ProjectDetailPage() {
                 );
               })()}
             </section>
+            </div>
+
+            <div id="project-panel-documents-notes" role="tabpanel" aria-labelledby="project-tab-documents-notes" hidden={activeTab !== "documents-notes"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+            {/* ── Documents ────────────────────────────────────── */}
+            <section id="documents" className="mb-10">
+              <h2 className="text-lg font-semibold mb-4">Documents</h2>
+
+              {/* Upload dropzones per category */}
+              {project.code && (
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mb-6">
+                  {DOCUMENT_CATEGORIES.map((cat) => (
+                    <CategoryDropzone
+                      key={cat}
+                      category={cat}
+                      projectId={id}
+                      documents={documents.filter((d) => d.category === cat)}
+                      onUploadComplete={loadDocuments}
+                      onDelete={handleDocDelete}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {currentUser?.isAdmin && !project.code && (
+                <div className="mb-6 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-800/50 p-6 text-center text-sm text-gray-500 dark:text-gray-400">
+                  Set a project code on the{" "}
+                  <Link
+                    href={`/projects/${id}/edit`}
+                    className="text-emerald-600 hover:underline"
+                  >
+                    edit page
+                  </Link>{" "}
+                  to enable file uploads with organized Drive folders.
+                </div>
+              )}
+
+              {/* Uncategorized documents */}
+              {documents.filter((d) => !d.category).length > 0 && (
+                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden divide-y divide-gray-100 dark:divide-gray-700/50">
+                  {documents
+                    .filter((d) => !d.category)
+                    .map((doc) => (
+                      <DocumentRow
+                        key={doc.id}
+                        doc={doc}
+                        onDelete={handleDocDelete}
+                      />
+                    ))}
+                </div>
+              )}
+            </section>
+
+                {/* ── Notes ─────────────────────────────────────────── */}
+                <section id="notes" className="mb-10">
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-lg font-semibold">Notes</h2>
+                    {!addingNote && (
+                      <button
+                        onClick={() => setAddingNote(true)}
+                        className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors"
+                      >
+                        + Note
+                      </button>
+                    )}
+                  </div>
+
+                  {addingNote && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newNoteContent.trim()) return;
+                        setSavingNote(true);
+                        try {
+                          await api<ApiResponse<ProjectNoteWithAuthor>>(
+                            "/project-notes",
+                            {
+                              method: "POST",
+                              body: JSON.stringify({
+                                projectId: id,
+                                userId: currentUser!.id,
+                                content: newNoteContent.trim(),
+                              }),
+                            },
+                          );
+                          setNewNoteContent("");
+                          setAddingNote(false);
+                          loadNotes();
+                        } catch {
+                          addToast("Failed to save note", "error");
+                        } finally {
+                          setSavingNote(false);
+                        }
+                      }}
+                      className="mb-4"
+                    >
+                      <textarea
+                        value={newNoteContent}
+                        onChange={(e) => setNewNoteContent(e.target.value)}
+                        placeholder="Add a note…"
+                        rows={3}
+                        autoFocus
+                        className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                      />
+                      <div className="flex justify-end gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingNote(false);
+                            setNewNoteContent("");
+                          }}
+                          className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingNote || !newNoteContent.trim()}
+                          className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 disabled:opacity-50 transition-colors"
+                        >
+                          {savingNote ? "Saving…" : "Save"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
+                    {notes.length === 0 ? (
+                      <p className="text-sm text-gray-400 dark:text-gray-500">
+                        No notes yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-4">
+                        {notes.map((note) => {
+                          const isEdited =
+                            new Date(note.updatedAt).getTime() -
+                              new Date(note.createdAt).getTime() >
+                            2000;
+                          const isEditing = editingNoteId === note.id;
+                          const canEdit = currentUser?.id === note.userId;
+                          const canDelete =
+                            currentUser?.isAdmin ||
+                            currentUser?.id === note.userId;
+
+                          return (
+                            <div
+                              key={note.id}
+                              className="border-l-2 border-emerald-500 pl-3 py-0.5"
+                            >
+                              {isEditing ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    value={editingNoteContent}
+                                    onChange={(e) =>
+                                      setEditingNoteContent(e.target.value)
+                                    }
+                                    rows={3}
+                                    autoFocus
+                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                                  />
+                                  <div className="flex gap-2">
+                                    <button
+                                      onClick={async () => {
+                                        if (!editingNoteContent.trim()) return;
+                                        try {
+                                          await api<
+                                            ApiResponse<ProjectNoteWithAuthor>
+                                          >(`/project-notes/${note.id}`, {
+                                            method: "PUT",
+                                            body: JSON.stringify({
+                                              content:
+                                                editingNoteContent.trim(),
+                                            }),
+                                          });
+                                          setEditingNoteId(null);
+                                          loadNotes();
+                                        } catch {
+                                          addToast(
+                                            "Failed to update note",
+                                            "error",
+                                          );
+                                        }
+                                      }}
+                                      className="rounded-lg bg-emerald-600 px-3 py-1 text-xs text-white font-medium hover:bg-emerald-700 transition-colors"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      onClick={() => setEditingNoteId(null)}
+                                      className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap mb-1">
+                                  {note.content}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500 ml-2">
+                                <span className="font-medium text-gray-500 dark:text-gray-400">
+                                  {note.author.name}
+                                </span>
+                                <span>·</span>
+                                {isEdited ? (
+                                  <span className="italic">
+                                    edited{" "}
+                                    <time dateTime={note.updatedAt}>
+                                      {new Date(
+                                        note.updatedAt,
+                                      ).toLocaleString()}
+                                    </time>
+                                  </span>
+                                ) : (
+                                  <time dateTime={note.createdAt}>
+                                    {new Date(note.createdAt).toLocaleString()}
+                                  </time>
+                                )}
+                                {(canEdit || canDelete) && !isEditing && (
+                                  <>
+                                    <span>·</span>
+                                    {canEdit && (
+                                      <button
+                                        onClick={() => {
+                                          setEditingNoteId(note.id);
+                                          setEditingNoteContent(note.content);
+                                        }}
+                                        className="hover:text-gray-600 dark:hover:text-gray-200 transition-colors bg-transparent"
+                                      >
+                                        edit
+                                      </button>
+                                    )}
+                                    {canEdit && canDelete && <span>·</span>}
+                                    {canDelete && (
+                                      <button
+                                        onClick={async () => {
+                                          try {
+                                            await api(
+                                              `/project-notes/${note.id}`,
+                                              {
+                                                method: "DELETE",
+                                              },
+                                            );
+                                            loadNotes();
+                                          } catch {
+                                            addToast(
+                                              "Failed to delete note",
+                                              "error",
+                                            );
+                                          }
+                                        }}
+                                        className="hover:text-red-500 transition-colors bg-transparent"
+                                      >
+                                        delete
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </section>
+            </div>
+
+            <div id="project-panel-invoices" role="tabpanel" aria-labelledby="project-tab-invoices" hidden={activeTab !== "invoices"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+            {/* ── Invoices ─────────────────────────────────── */}
+            <section id="invoices" className="mb-10">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold">Invoices</h2>
+                {currentUser?.isAdmin && (
+                  <Link
+                    href="/invoices"
+                    className="text-sm text-emerald-600 dark:text-emerald-400 hover:underline"
+                  >
+                    New invoice
+                  </Link>
+                )}
+              </div>
+
+              {invoices.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  No invoices yet for this project.
+                </p>
+              ) : (
+                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
+                        <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                          Period
+                        </th>
+                        <th className="text-right px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                          Total
+                        </th>
+                        <th className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400">
+                          Status
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {invoices.map((inv) => (
+                        <tr
+                          key={inv.id}
+                          className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0"
+                        >
+                          <td className="px-4 py-2.5 tabular-nums text-gray-600 dark:text-gray-300">
+                            <Link href={`/invoices/${inv.id}`} className="row-link hover:text-emerald-600 dark:hover:text-emerald-400">
+                            {formatDateString(
+                              inv.periodStart,
+                              undefined,
+                              "en-CA",
+                            )}{" "}
+                            –{" "}
+                            {formatDateString(
+                              inv.periodEnd,
+                              undefined,
+                              "en-CA",
+                            )}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums font-medium">
+                            ${(Number(inv.totalCents) / 100).toFixed(2)}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span className="rounded-full bg-gray-100 dark:bg-gray-700 px-2.5 py-1 text-xs font-medium capitalize text-gray-700 dark:text-gray-300">
+                              {inv.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            </div>
+
           </>
         )}
       </div>
@@ -2931,7 +2969,7 @@ function CategoryDropzone({
       {documents.length > 0 && (
         <ul className="space-y-1 mb-3">
           {documents.map((doc) => (
-            <li key={doc.id} className="flex items-center gap-2 text-xs group">
+            <li key={doc.id} className="linked-row flex items-center gap-2 text-xs group">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 20 20"
@@ -2944,7 +2982,7 @@ function CategoryDropzone({
                 href={doc.googleDriveUrl ?? "#"}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="truncate text-gray-700 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400"
+                className="row-link truncate text-gray-700 dark:text-gray-300 hover:text-emerald-600 dark:hover:text-emerald-400"
               >
                 {doc.name}
               </a>
@@ -3009,7 +3047,7 @@ function DocumentRow({
   onDelete: (id: string) => void;
 }) {
   return (
-    <div className="flex items-center gap-4 px-4 py-3">
+    <div className="linked-row flex items-center gap-4 px-4 py-3">
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 20 20"
@@ -3033,7 +3071,7 @@ function DocumentRow({
           href={doc.googleDriveUrl ?? "#"}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-medium text-sm hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
+          className="row-link font-medium text-sm hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
         >
           {doc.name}
           <span className="ml-1.5 text-gray-400 text-xs">↗</span>

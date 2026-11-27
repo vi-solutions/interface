@@ -100,9 +100,9 @@ export default function DocumentsPage() {
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
+      <div className="max-w-5xl mx-auto md:p-8">
         <div className="flex items-center justify-between mb-2">
-          <h1 className="text-2xl font-bold">Documents</h1>
+          <h1 className="hidden text-2xl font-bold md:block">Documents</h1>
           {currentUser?.isAdmin && (
             <button
               onClick={() => setShowForm((v) => !v)}
@@ -228,7 +228,7 @@ export default function DocumentsPage() {
             </h2>
             <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden divide-y divide-gray-100 dark:divide-gray-700/50">
               {group.docs.map((doc) => (
-                <div key={doc.id} className="flex items-center gap-4 px-4 py-3">
+                <div key={doc.id} className="linked-row flex items-center gap-4 px-4 py-3">
                   <DocTypeIcon
                     mimeType={doc.mimeType}
                     className="h-8 w-8 shrink-0"
@@ -238,7 +238,7 @@ export default function DocumentsPage() {
                       href={doc.googleDriveUrl ?? undefined}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="font-medium text-sm hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
+                      className="row-link font-medium text-sm hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
                     >
                       {doc.name}
                       <span className="ml-1.5 text-gray-400 text-xs">↗</span>

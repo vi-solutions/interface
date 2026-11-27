@@ -132,7 +132,7 @@ export default function ContactsPage() {
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
+      <div className="max-w-5xl mx-auto md:p-8">
         <PageHeader title="Contacts">
           {currentUser?.isAdmin && (
             <Button

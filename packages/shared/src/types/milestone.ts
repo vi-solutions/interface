@@ -3,8 +3,15 @@ export interface Milestone {
   projectId: string;
   name: string;
   date: string | null;
+  completedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface UpcomingMilestone extends Milestone {
+  date: string;
+  project: { id: string; name: string; code: string | null };
+  client: { id: string; name: string };
 }
 
 export interface CreateMilestoneDto {
@@ -14,6 +21,7 @@ export interface CreateMilestoneDto {
 }
 
 export interface UpdateMilestoneDto {
+  completed?: boolean;
   name?: string;
   date?: string | null;
 }

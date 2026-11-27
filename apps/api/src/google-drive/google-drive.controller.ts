@@ -33,7 +33,7 @@ export class GoogleDriveController {
   async callback(@Query("code") code: string, @Res() res: Response) {
     await this.drive.exchangeCode(code);
     const webUrl =
-      process.env.API_URL?.replace("3001", "3000") ?? "http://localhost:3000";
+      process.env.WEB_URL ?? "http://localhost:3003";
     res.redirect(`${webUrl}/admin/integrations?gdrive=connected`);
   }
 

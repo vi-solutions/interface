@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import {
   formatDateString,
@@ -151,7 +152,7 @@ function TimerRow({
   onUse: (hours: number) => void;
 }) {
   return (
-    <div className="flex items-center gap-2 pt-0.5">
+    <div className="flex flex-wrap items-center gap-2 pt-0.5">
       {/* Clock icon */}
       <svg
         xmlns="http://www.w3.org/2000/svg"
@@ -226,43 +227,35 @@ function TimeEntryRow({
   const timer = useTimer(`timer_entry_${entry.id}`);
 
   return (
-    <div className="flex w-full">
+    <div id={`time-entry-${entry.id}`} className="flex w-full">
       {/* Tappable content area */}
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        type="button"
+        aria-label={`Open time entry for ${entry.project.name}`}
         onClick={onEdit}
-        className="flex flex-1 items-center gap-3 px-4 py-3 text-left transition-colors min-w-0"
+        className="flex flex-1 items-center gap-3 px-3 py-3 text-left transition-colors min-w-0 hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 dark:hover:bg-gray-700/30 sm:px-4"
       >
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+        <span className="flex-1 min-w-0">
+          <span className="block text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
             {entry.project.name}
-          </p>
+          </span>
           {entry.task && (
-            <p className="text-xs text-emerald-600 dark:text-emerald-400 truncate">
+            <span className="block text-xs text-emerald-600 dark:text-emerald-400 truncate">
               {entry.task.name}
-            </p>
+            </span>
           )}
           {entry.description && (
-            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+            <span className="block text-xs text-gray-500 dark:text-gray-400 truncate">
               {entry.description}
-            </p>
+            </span>
           )}
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        </span>
+        <span className="flex items-center gap-1.5 shrink-0">
           <span className="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100">
             {fmtHours(Number(entry.hours))}
           </span>
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 20 20"
-            fill="currentColor"
-            className="size-4 text-gray-400"
-          >
-            <path d="M2.695 14.763l-1.262 3.154a.5.5 0 0 0 .65.65l3.155-1.262a4 4 0 0 0 1.343-.885L17.5 5.5a2.121 2.121 0 0 0-3-3L3.58 13.42a4 4 0 0 0-.885 1.343Z" />
-          </svg>
-        </div>
-      </div>
+        </span>
+      </button>
 
       {/* Timer column */}
       <div className="flex items-center gap-2 border-l border-gray-100 dark:border-gray-700/50 p-3 shrink-0">
@@ -345,11 +338,18 @@ interface EditState {
 }
 
 const inputCls =
-  "w-full rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2.5 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-emerald-500";
+  "min-w-0 max-w-full w-full rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-2 py-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-emerald-500";
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function MobileTimePage() {
+  return <Suspense fallback={<p className="p-3 text-sm text-gray-500">Loading time entries…</p>}><MobileTimeContent /></Suspense>;
+}
+
+function MobileTimeContent() {
+  const searchParams = useSearchParams();
+  const requestedEntry = searchParams.get("entry");
+  const openedEntry = useRef<string | null>(null);
   const { authenticated, user } = useRequireAuth();
   const { addToast } = useToast();
 
@@ -376,7 +376,7 @@ export default function MobileTimePage() {
   const loadEntries = useCallback(() => {
     if (!user) return;
     api<ApiListResponse<TimeEntryWithDetails>>(
-      `/time-entries?userId=${user.id}`,
+      `/time-entries?userId=${user.id}&all=true`,
     )
       .then((r) => setEntries(r.data))
       .catch(() => {});
@@ -413,6 +413,18 @@ export default function MobileTimePage() {
       .catch(() => setEditTasks([]));
   }, [editState?.projectId]);
 
+  useEffect(() => { openedEntry.current = null; }, [requestedEntry]);
+
+  useEffect(() => {
+    if (!requestedEntry || openedEntry.current === requestedEntry || !user) return;
+    const entry = entries.find((item) => item.id === requestedEntry && item.userId === user.id);
+    if (!entry) return;
+    openedEntry.current = requestedEntry;
+    if (!entry.locked) startEdit(entry);
+    const frame = requestAnimationFrame(() => document.getElementById(`time-entry-${entry.id}`)?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [requestedEntry, entries, user]);
+
   if (!authenticated || !user) return null;
 
   // ── Group entries by date ────────────────────────────────────
@@ -424,6 +436,7 @@ export default function MobileTimePage() {
     {},
   );
   const sortedDates = Object.keys(byDate).sort((a, b) => b.localeCompare(a));
+  const totalHours = entries.reduce((sum, entry) => sum + Number(entry.hours), 0);
 
   function startEdit(entry: TimeEntryWithDetails) {
     setEditingId(entry.id);
@@ -478,9 +491,7 @@ export default function MobileTimePage() {
       });
       addToast("Time entry logged");
       timerNew.reset();
-      setShowForm(false);
-      setNewProjectId("");
-      setNewHours("");
+      setNewHours(String(hours));
       loadEntries();
     } catch (err) {
       addToast(
@@ -529,9 +540,11 @@ export default function MobileTimePage() {
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm("Delete this time entry? This cannot be undone.")) return;
     try {
       await api(`/time-entries/${id}`, { method: "DELETE" });
       addToast("Entry deleted");
+      cancelEdit();
       loadEntries();
     } catch {
       addToast("Failed to delete entry", "error");
@@ -539,13 +552,19 @@ export default function MobileTimePage() {
   }
 
   return (
-    <div className="px-4 pt-8 pb-4">
+    <div className="md:px-4 md:pt-8 md:pb-4">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+      <div className="mb-5 flex items-center gap-3">
+        <h1 className="mr-auto hidden text-2xl font-bold md:block text-gray-900 dark:text-gray-100">
           Time
         </h1>
+        <p className="text-sm text-gray-500 dark:text-gray-400" aria-label="Total logged hours">
+          Total logged <span className="ml-1 whitespace-nowrap font-semibold tabular-nums text-gray-900 dark:text-gray-100">{totalHours.toFixed(2)}h</span>
+        </p>
         <button
+          type="button"
+          aria-expanded={showForm}
+          aria-controls="mobile-log-time-form"
           onClick={() => {
             setShowForm((v) => !v);
             cancelEdit();
@@ -554,17 +573,19 @@ export default function MobileTimePage() {
               setNewHours("");
             }
           }}
-          className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white active:bg-emerald-700"
+          className="ml-auto shrink-0 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white active:bg-emerald-700"
         >
-          {showForm ? "Cancel" : "+ Log Time"}
+          {showForm ? "Cancel" : "+ Time"}
         </button>
       </div>
 
       {/* New entry form */}
       {showForm && (
         <form
+          id="mobile-log-time-form"
+          aria-label="Log time"
           onSubmit={handleSubmit}
-          className="mb-6 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-4 space-y-4"
+          className="mb-6 rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 p-2 space-y-2 md:p-4 md:space-y-4"
         >
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -580,8 +601,7 @@ export default function MobileTimePage() {
               <option value="">Select project…</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.code ? `${p.code} — ` : ""}
-                  {p.name}
+                  {p.name}{p.code ? ` - #${p.code}` : ""}
                 </option>
               ))}
             </select>
@@ -590,10 +610,10 @@ export default function MobileTimePage() {
           {newTasks.length > 0 && (
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Task
+                Project Task
               </label>
               <select name="taskId" className={inputCls}>
-                <option value="">No task</option>
+                <option value="">No project task</option>
                 {newTasks.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
@@ -603,8 +623,8 @@ export default function MobileTimePage() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
-            <div>
+          <div className="flex min-w-0 gap-[5px] md:grid md:grid-cols-2 md:gap-3">
+            <div className="min-w-0 w-0 flex-1 md:w-auto">
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Date <span className="text-red-500">*</span>
               </label>
@@ -613,10 +633,10 @@ export default function MobileTimePage() {
                 name="date"
                 required
                 defaultValue={todayStr()}
-                className={inputCls}
+                className={`${inputCls} date-input h-[38px]`}
               />
             </div>
-            <div>
+            <div className="w-16 min-w-0 shrink-0 md:w-auto">
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Hours{" "}
                 {!timerNew.running && <span className="text-red-500">*</span>}
@@ -701,7 +721,8 @@ export default function MobileTimePage() {
                   return (
                     <div
                       key={entry.id}
-                      className="p-4 space-y-3 bg-emerald-50 dark:bg-emerald-950/20"
+                      id={`time-entry-${entry.id}`}
+                      className="min-w-0 p-2 pb-4 space-y-2 md:p-4 md:pb-6 md:space-y-3 bg-emerald-50 dark:bg-emerald-950/20"
                     >
                       {/* Project */}
                       <div>
@@ -724,8 +745,7 @@ export default function MobileTimePage() {
                         >
                           {projects.map((p) => (
                             <option key={p.id} value={p.id}>
-                              {p.code ? `${p.code} — ` : ""}
-                              {p.name}
+                              {p.name}{p.code ? ` - #${p.code}` : ""}
                             </option>
                           ))}
                         </select>
@@ -735,7 +755,7 @@ export default function MobileTimePage() {
                       {editTasks.length > 0 && (
                         <div>
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-                            Task
+                            Project Task
                           </label>
                           <select
                             value={editState.taskId}
@@ -746,7 +766,7 @@ export default function MobileTimePage() {
                             }
                             className={inputCls}
                           >
-                            <option value="">No task</option>
+                            <option value="">No project task</option>
                             {editTasks.map((t) => (
                               <option key={t.id} value={t.id}>
                                 {t.name}
@@ -757,8 +777,8 @@ export default function MobileTimePage() {
                       )}
 
                       {/* Date + Hours */}
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
+                      <div className="flex min-w-0 gap-[5px] md:grid md:grid-cols-2 md:gap-3">
+                        <div className="min-w-0 w-0 flex-1 md:w-auto">
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
                             Date
                           </label>
@@ -770,10 +790,10 @@ export default function MobileTimePage() {
                                 (s) => s && { ...s, date: e.target.value },
                               )
                             }
-                            className={inputCls}
+                            className={`${inputCls} date-input h-[38px]`}
                           />
                         </div>
-                        <div>
+                        <div className="w-16 min-w-0 shrink-0 md:w-auto">
                           <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
                             Hours
                           </label>
@@ -844,23 +864,22 @@ export default function MobileTimePage() {
                       </label>
 
                       {/* Actions */}
-                      <div className="flex gap-2 pt-1">
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 pt-1">
                         <button
                           onClick={() => handleSaveEdit(entry.id)}
                           disabled={editSaving}
-                          className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
+                          className="min-h-10 min-w-0 rounded-xl bg-emerald-600 px-2 py-2 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
                         >
                           {editSaving ? "Saving…" : "Save"}
                         </button>
                         <button
                           onClick={cancelEdit}
-                          className="flex-1 rounded-xl border border-gray-300 dark:border-gray-600 py-2.5 text-sm font-semibold text-gray-700 dark:text-gray-300 active:bg-gray-100 dark:active:bg-gray-700"
+                          className="min-h-10 min-w-0 rounded-xl border border-gray-300 dark:border-gray-600 px-2 py-2 text-sm font-semibold text-gray-700 dark:text-gray-300 active:bg-gray-100 dark:active:bg-gray-700"
                         >
                           Cancel
                         </button>
                         <button
                           onClick={() => {
-                            cancelEdit();
                             handleDelete(entry.id);
                           }}
                           className="rounded-xl border border-red-200 dark:border-red-800 px-3 py-2.5 text-sm font-semibold text-red-600 dark:text-red-400 active:bg-red-50 dark:active:bg-red-900/20"

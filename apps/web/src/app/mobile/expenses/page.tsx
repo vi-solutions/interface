@@ -19,7 +19,7 @@ import type {
   UpdateUserExpenseDto,
 } from "@interface/shared";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3002";
 
 interface EditExpenseState {
   date: string;
@@ -306,10 +306,10 @@ export default function MobileExpensesPage() {
   );
 
   return (
-    <div className="px-4 pt-8 pb-4">
+    <div className="md:px-4 md:pt-8 md:pb-4">
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+        <h1 className="hidden text-2xl font-bold md:block text-gray-900 dark:text-gray-100">
           Expenses
         </h1>
         <button
@@ -342,8 +342,7 @@ export default function MobileExpensesPage() {
               <option value="">Select project…</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.code ? `${p.code} — ` : ""}
-                  {p.name}
+                  {p.name}{p.code ? ` - #${p.code}` : ""}
                 </option>
               ))}
             </select>

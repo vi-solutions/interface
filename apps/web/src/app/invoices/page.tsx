@@ -9,6 +9,7 @@ import type {
   InvoiceWithDetails,
   InvoicePreview,
   InvoiceLineItemDto,
+  InvoiceLineItemType,
   ProjectWithClient,
 } from "@interface/shared";
 import { api } from "@/lib/api";
@@ -17,6 +18,7 @@ import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { InvoiceContributionTool } from "@/components/invoice-contribution-tool";
 import { InvoiceRoundingSummaryPanel } from "@/components/invoice-rounding-summary";
 import {
   PageHeader,
@@ -267,12 +269,13 @@ function InvoicePreviewStep({
 
   function updateItem(
     idx: number,
-    field: "description" | "quantity" | "unitCents",
+    field: "type" | "description" | "quantity" | "unitCents",
     value: string,
   ) {
     setLineItems((prev) =>
       prev.map((li, i) => {
         if (i !== idx) return li;
+        if (field === "type") return { ...li, type: value as InvoiceLineItemType };
         if (field === "quantity")
           return { ...li, quantity: parseFloat(value) || 0 };
         if (field === "unitCents")
@@ -354,6 +357,9 @@ function InvoicePreviewStep({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-200 dark:border-gray-700">
+              <th className="text-left pb-2 font-medium text-gray-500 dark:text-gray-400 w-28">
+                Type
+              </th>
               <th className="text-left pb-2 font-medium text-gray-500 dark:text-gray-400">
                 Description
               </th>
@@ -375,6 +381,18 @@ function InvoicePreviewStep({
                 key={idx}
                 className="border-b border-gray-100 dark:border-gray-700/50"
               >
+                <td className="py-2 pr-3">
+                  <select
+                    aria-label={`Line ${idx + 1} type`}
+                    value={li.type}
+                    onChange={(event) => updateItem(idx, "type", event.target.value)}
+                    className="w-full rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-1 py-1"
+                  >
+                    <option value="time">Labour</option>
+                    <option value="expense">Expense</option>
+                    <option value="fee">Fee / credit</option>
+                  </select>
+                </td>
                 <td className="py-2 pr-3">
                   <input
                     type="text"
@@ -424,7 +442,7 @@ function InvoicePreviewStep({
           <tfoot>
             <tr>
               <td
-                colSpan={3}
+                colSpan={4}
                 className="pt-3 text-right text-sm font-semibold text-gray-600 dark:text-gray-400 pr-3"
               >
                 Total
@@ -490,6 +508,11 @@ function InvoicePreviewStep({
         </div>
       </div>
 
+      <InvoiceContributionTool
+        lineItems={lineItems}
+        onAdd={(item) => setLineItems((items) => [...items, item])}
+      />
+
       {/* Notes + due date */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
         <div>
@@ -548,6 +571,7 @@ export default function InvoicesPage() {
   const router = useRouter();
 
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
+  const [search, setSearch] = useState("");
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -625,9 +649,16 @@ export default function InvoicesPage() {
     setPendingParams(null);
   }
 
+  const query = search.trim().toLowerCase();
+  const filteredInvoices = invoices.filter((invoice) =>
+    invoice.project.name.toLowerCase().includes(query) ||
+    (invoice.qboInvoiceNumber != null &&
+      `#${invoice.qboInvoiceNumber}`.toLowerCase().includes(query)),
+  );
+
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
+      <div className="max-w-5xl mx-auto md:p-8">
         <PageHeader
           title="Invoices"
           subtitle="Generate and push invoices to QuickBooks"
@@ -655,6 +686,15 @@ export default function InvoicesPage() {
 
         {error && <ErrorAlert message={error} className="mb-6" />}
 
+        <input
+          type="search"
+          aria-label="Search invoices"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search by project or invoice number…"
+          className="mb-4 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+        />
+
         {loading ? (
           <p className="text-sm text-gray-400">Loading…</p>
         ) : invoices.length === 0 ? (
@@ -662,6 +702,8 @@ export default function InvoicesPage() {
             message="No invoices yet"
             sub="Create your first invoice to push it to QuickBooks."
           />
+        ) : filteredInvoices.length === 0 ? (
+          <EmptyState message="No invoices match your search." />
         ) : (
           <Card padding={false}>
             <table className="w-full text-sm">
@@ -680,16 +722,15 @@ export default function InvoicesPage() {
                     Status
                   </th>
                   <th className="text-left px-5 py-3 font-medium text-gray-500 dark:text-gray-400">
-                    QBO Invoice
+                    Invoice #
                   </th>
-                  <th className="px-5 py-3" />
                 </tr>
               </thead>
               <tbody>
-                {invoices.map((inv) => (
+                {filteredInvoices.map((inv) => (
                   <tr
                     key={inv.id}
-                    className="border-b border-gray-100 dark:border-gray-700/50 last:border-0"
+                    className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0"
                   >
                     <td className="px-5 py-3 font-medium">
                       <Link
@@ -700,8 +741,10 @@ export default function InvoicesPage() {
                       </Link>
                     </td>
                     <td className="px-5 py-3 text-gray-600 dark:text-gray-400 tabular-nums">
-                      {formatDate(inv.periodStart)} –{" "}
-                      {formatDate(inv.periodEnd)}
+                      <Link href={`/invoices/${inv.id}`} className="row-link hover:text-emerald-600 dark:hover:text-emerald-400">
+                        {formatDate(inv.periodStart)} –{" "}
+                        {formatDate(inv.periodEnd)}
+                      </Link>
                     </td>
                     <td className="px-5 py-3 text-right tabular-nums font-medium">
                       {formatMoney(inv.totalCents)}
@@ -715,7 +758,7 @@ export default function InvoicesPage() {
                       {inv.qboInvoiceId ? (
                         <div>
                           <span className="block text-sm font-medium tabular-nums">
-                            #{inv.qboInvoiceId}
+                            {inv.qboInvoiceNumber ? `#${inv.qboInvoiceNumber}` : "Number unavailable"}
                           </span>
                           <span className="text-xs text-emerald-600 dark:text-emerald-400">
                             ✓ Synced
@@ -724,14 +767,6 @@ export default function InvoicesPage() {
                       ) : (
                         <span className="text-xs text-gray-400">Not synced</span>
                       )}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <Link
-                        href={`/invoices/${inv.id}`}
-                        className="text-xs text-emerald-600 dark:text-emerald-400 hover:underline"
-                      >
-                        View
-                      </Link>
                     </td>
                   </tr>
                 ))}

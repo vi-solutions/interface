@@ -1,4 +1,6 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+import * as Sentry from "@sentry/nextjs";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3002";
 
 let onUnauthorizedCallback: (() => void) | null = null;
 
@@ -26,9 +28,19 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
+  }).catch((error) => {
+    Sentry.captureException(new Error("API network request failed"), {
+      tags: { operation: "api_request" },
+      extra: { path: path.split("?")[0] },
+    });
+    throw error;
   });
 
   if (!res.ok) {
+    if (res.status >= 500) Sentry.captureException(new Error(`API request failed (HTTP ${res.status})`), {
+      tags: { operation: "api_request", http_status: String(res.status) },
+      extra: { path: path.split("?")[0] },
+    });
     if (res.status === 401) {
       onUnauthorizedCallback?.();
     }
@@ -48,9 +60,19 @@ export async function apiUpload<T>(path: string, body: FormData): Promise<T> {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body,
+  }).catch((error) => {
+    Sentry.captureException(new Error("API network request failed"), {
+      tags: { operation: "api_request" },
+      extra: { path: path.split("?")[0] },
+    });
+    throw error;
   });
 
   if (!res.ok) {
+    if (res.status >= 500) Sentry.captureException(new Error(`API request failed (HTTP ${res.status})`), {
+      tags: { operation: "api_request", http_status: String(res.status) },
+      extra: { path: path.split("?")[0] },
+    });
     if (res.status === 401) {
       onUnauthorizedCallback?.();
     }

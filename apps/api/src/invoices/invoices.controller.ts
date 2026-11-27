@@ -8,6 +8,8 @@ import {
   Query,
   Body,
   ParseUUIDPipe,
+  Req,
+  ForbiddenException,
 } from "@nestjs/common";
 import { InvoicesService } from "./invoices.service";
 import type { CreateInvoiceDto, UpdateInvoiceDto } from "@interface/shared";
@@ -35,6 +37,15 @@ export class InvoicesController {
     return this.invoicesService.findById(id).then((data) => ({ data }));
   }
 
+  @Get(":id/quickbooks")
+  quickbooksSnapshot(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Req() req: { user: { isAdmin: boolean } },
+  ) {
+    if (!req.user.isAdmin) throw new ForbiddenException("Admin access required");
+    return this.invoicesService.getQuickbooksSnapshot(id).then((data) => ({ data }));
+  }
+
   @Post()
   create(@Body() dto: CreateInvoiceDto) {
     return this.invoicesService.create(dto).then((data) => ({ data }));
@@ -44,7 +55,9 @@ export class InvoicesController {
   update(
     @Param("id", ParseUUIDPipe) id: string,
     @Body() dto: UpdateInvoiceDto,
+    @Req() req: { user: { isAdmin: boolean } },
   ) {
+    if (!req.user.isAdmin) throw new ForbiddenException("Admin access required");
     return this.invoicesService.update(id, dto).then((data) => ({ data }));
   }
 

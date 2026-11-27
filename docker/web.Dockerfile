@@ -14,6 +14,10 @@ COPY apps/web apps/web
 # NEXT_PUBLIC_* vars are inlined at build time
 ARG NEXT_PUBLIC_API_URL=https://api.interfaceenviro.ca
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_SENTRY_DSN
+ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT=production
+ENV NEXT_PUBLIC_SENTRY_DSN=$NEXT_PUBLIC_SENTRY_DSN
+ENV NEXT_PUBLIC_SENTRY_ENVIRONMENT=$NEXT_PUBLIC_SENTRY_ENVIRONMENT
 
 RUN npm run build --workspace=packages/shared
 RUN npm run build --workspace=apps/web

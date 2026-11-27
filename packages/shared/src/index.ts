@@ -14,3 +14,7 @@ export * from "./types/google-drive";
 export * from "./types/project-note";
 export * from "./types/invoice";
 export * from "./types/pay-period-lock";
+
+export * from "./error-reporting";
+export * from "./types/todo";
+export * from "./types/client-rate-sheet";

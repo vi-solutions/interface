@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type {
   ApiListResponse,
@@ -103,7 +104,7 @@ export default function UsersPage() {
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto px-4 py-8 sm:px-6">
+      <div className="max-w-5xl mx-auto md:px-6 md:py-8">
         <PageHeader
           title="Team"
           subtitle="Manage team members and their access."
@@ -259,10 +260,10 @@ export default function UsersPage() {
                 return (
                   <tr
                     key={u.id}
-                    className="hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
+                    className="linked-row hover:bg-gray-50 dark:hover:bg-gray-700/30 transition-colors"
                   >
                     <td className="px-4 py-3 font-medium">
-                      {u.name}
+                      <Link href={`/team/${u.id}`} className="row-link hover:text-emerald-600 dark:hover:text-emerald-400">{u.name}</Link>
                       {isSelf && (
                         <span className="ml-2 text-xs text-gray-400">
                           (you)

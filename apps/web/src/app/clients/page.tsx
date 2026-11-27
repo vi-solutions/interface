@@ -13,7 +13,7 @@ import { AppShell } from "@/components/app-shell";
 import {
   PageHeader,
   LinkButton,
-  Card,
+  Badge,
   ErrorAlert,
   EmptyState,
 } from "@/components/ui";
@@ -24,6 +24,7 @@ export default function ClientsPage() {
   const [clients, setClients] = useState<ClientWithPrimaryContact[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [search, setSearch] = useState("");
 
   const loadClients = useCallback(() => {
     const query = includeArchived ? "?includeArchived=true" : "";
@@ -39,11 +40,17 @@ export default function ClientsPage() {
     loadClients();
   }, [authenticated, loadClients]);
 
+  const query = search.trim().toLowerCase();
+  const filteredClients = clients.filter((client) =>
+    [client.name, client.primaryContact?.name, client.primaryContact?.title, client.primaryContact?.email]
+      .some((value) => value?.toLowerCase().includes(query)),
+  );
+
   if (!authenticated) return null;
 
   return (
     <AppShell>
-      <div className="max-w-5xl mx-auto p-8">
+      <div className="max-w-5xl mx-auto md:p-8">
         <PageHeader title="Clients">
           {user?.isAdmin && (
             <button
@@ -61,39 +68,59 @@ export default function ClientsPage() {
 
         {error && <ErrorAlert message={error} />}
 
+        <input
+          type="search"
+          aria-label="Search clients"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search clients, contacts, emails…"
+          className="mb-4 w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 text-sm placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+        />
+
         {clients.length === 0 && !error ? (
           <EmptyState message="No clients yet." />
+        ) : filteredClients.length === 0 && !error ? (
+          <EmptyState message="No clients match your search." />
         ) : (
-          <div className="grid gap-4">
-            {clients.map((client) => (
-              <Link
-                key={client.id}
-                href={`/clients/${client.id}`}
-                className="block hover:shadow-md transition-shadow"
-              >
-                <Card>
-                  <div className="flex items-center gap-2">
-                    <h2 className="font-semibold">{client.name}</h2>
-                    {client.archivedAt && (
-                      <span className="rounded-full bg-gray-100 dark:bg-gray-700 px-2 py-0.5 text-xs text-gray-500 dark:text-gray-400">
-                        Archived
-                      </span>
-                    )}
-                  </div>
-                  {client.primaryContact && (
-                    <p className="text-sm text-gray-500 dark:text-gray-400">
-                      {client.primaryContact.name}
-                      {client.primaryContact.title && (
-                        <span className="text-gray-400 dark:text-gray-500">
-                          {" "}
-                          · {client.primaryContact.title}
-                        </span>
-                      )}
-                    </p>
-                  )}
-                </Card>
-              </Link>
-            ))}
+          <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
+                  {["Client", "Primary Contact", "Title", "Email", "Status"].map((label) => (
+                    <th key={label} scope="col" className="text-left px-4 py-2.5 font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">
+                      {label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredClients.map((client) => (
+                  <tr key={client.id} className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0 transition-colors">
+                    <td className="px-4 py-3">
+                      <Link href={`/clients/${client.id}`} className="row-link font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">
+                        {client.name}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-300">
+                      {client.primaryContact?.name ?? "—"}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-300">
+                      {client.primaryContact?.title ?? "—"}
+                    </td>
+                    <td className="px-4 py-3 text-gray-600 dark:text-gray-300">
+                      {client.primaryContact?.email ? (
+                        <a href={`mailto:${client.primaryContact.email}`} className="hover:text-emerald-600 dark:hover:text-emerald-400 hover:underline">
+                          {client.primaryContact.email}
+                        </a>
+                      ) : "—"}
+                    </td>
+                    <td className="px-4 py-3">
+                      <Badge>{client.archivedAt ? "Archived" : "Active"}</Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

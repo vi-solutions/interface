@@ -1,5 +1,7 @@
 import { Module } from "@nestjs/common";
-import { APP_GUARD } from "@nestjs/core";
+import { TodosModule } from "./todos/todos.module";
+import { SentryModule, SentryGlobalFilter } from "@sentry/nestjs/setup";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { DatabaseModule } from "./db/database.module";
 import { AuthModule } from "./auth/auth.module";
 import { ClientsModule } from "./clients/clients.module";
@@ -26,6 +28,7 @@ import { TimeRemindersModule } from "./time-reminders/time-reminders.module";
 
 @Module({
   imports: [
+    SentryModule.forRoot(),
     DatabaseModule,
     AuthModule,
     ClientsModule,
@@ -40,6 +43,7 @@ import { TimeRemindersModule } from "./time-reminders/time-reminders.module";
     ContactsModule,
     ProjectContactsModule,
     TasksModule,
+    TodosModule,
     ProjectUserRatesModule,
     QuickbooksModule,
     GoogleDriveModule,
@@ -49,6 +53,9 @@ import { TimeRemindersModule } from "./time-reminders/time-reminders.module";
     PayPeriodLocksModule,
     TimeRemindersModule,
   ],
-  providers: [{ provide: APP_GUARD, useExisting: AuthGuard }],
+  providers: [
+    { provide: APP_FILTER, useClass: SentryGlobalFilter },
+    { provide: APP_GUARD, useExisting: AuthGuard },
+  ],
 })
 export class AppModule {}

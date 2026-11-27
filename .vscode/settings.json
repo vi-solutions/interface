@@ -1,5 +1,6 @@
 {
   "search.exclude": {
+    "**/*.js": true,
     "**/.next/**": true,
     "**/dist/**": true,
     "**/node_modules/**": true

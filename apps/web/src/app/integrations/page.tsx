@@ -15,7 +15,7 @@ import { useToast } from "@/lib/toast-context";
 import { AppShell } from "@/components/app-shell";
 import { PageHeader, Button, ErrorAlert } from "@/components/ui";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3002";
 
 function IntegrationsPageContent() {
   const { authenticated } = useRequireAuth();
@@ -148,7 +148,7 @@ function IntegrationsPageContent() {
 
   return (
     <AppShell>
-      <div className="max-w-2xl mx-auto p-8 space-y-6">
+      <div className="max-w-2xl mx-auto md:p-8 space-y-6">
         <PageHeader title="Integrations" />
 
         {error && <ErrorAlert message={error} />}

@@ -24,6 +24,9 @@ services:
     environment:
       DATABASE_URL: postgresql://interface:${DB_PASSWORD}@db:5432/interface_prod
       JWT_SECRET: ${JWT_SECRET}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: production
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
       API_PORT: 3001
       WEB_URL: https://app.interfaceenviro.ca
       RESEND_API_KEY: ${RESEND_API_KEY}
@@ -50,7 +53,13 @@ services:
       context: .
       dockerfile: docker/web.Dockerfile
       args:
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-${SENTRY_DSN:-}}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: production
         NEXT_PUBLIC_API_URL: https://api.interfaceenviro.ca
+    environment:
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: production
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     restart: always
     networks:
       - internal

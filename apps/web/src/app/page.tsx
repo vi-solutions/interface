@@ -5,11 +5,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { useAuth } from "@/lib/auth-context";
+import { EmployeeDashboard } from "@/components/employee-dashboard";
 import { AppShell } from "@/components/app-shell";
-import { Card, CardHeader } from "@/components/ui";
-import { ProjectTable } from "@/components/project-table";
+import { DashboardProjectBudgets } from "@/components/dashboard-project-budgets";
+import { AssignedTasksSummary } from "@/components/assigned-tasks-summary";
+import { Card } from "@/components/ui";
+import { formatDateString, todayDateInputValue } from "@/lib/dates";
 import { api } from "@/lib/api";
-import type { ApiListResponse, ProjectWithClient, ProjectFinancialSummary, Task } from "@interface/shared";
+import type {
+  ApiListResponse,
+  ProjectWithClient,
+  Task,
+  UpcomingMilestone,
+} from "@interface/shared";
 
 interface DashboardData {
   projects: ProjectWithClient[];
@@ -19,40 +27,56 @@ export default function Home() {
   const { authenticated } = useRequireAuth();
   const { user } = useAuth();
   const router = useRouter();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [financialSummaries, setFinancialSummaries] = useState<ProjectFinancialSummary[]>([]);
+  const [mobile, setMobile] = useState<boolean | null>(null);
+  const employeeMobile = mobile === true && !user?.isAdmin;
 
   useEffect(() => {
-    if (!authenticated) return;
+    const media = window.matchMedia("(max-width: 767px)");
+    function update() { setMobile(media.matches); }
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [milestones, setMilestones] = useState<UpcomingMilestone[]>([]);
+  const [milestonesLoading, setMilestonesLoading] = useState(true);
+  const [milestonesError, setMilestonesError] = useState<string | null>(null);
+  const [showAllMilestones, setShowAllMilestones] = useState(false);
+
+  useEffect(() => {
+    if (!authenticated || !user || mobile === null) return;
     if (user && user.role === "contractor") {
       router.push("/projects");
       return;
     }
+    if (employeeMobile) return;
+    setMilestonesLoading(true);
+    setMilestonesError(null);
+    api<ApiListResponse<UpcomingMilestone>>("/milestones/upcoming")
+      .then((res) => setMilestones(res.data))
+      .catch((error) =>
+        setMilestonesError(
+          error instanceof Error ? error.message : "Failed to load milestones",
+        ),
+      )
+      .finally(() => setMilestonesLoading(false));
     api<ApiListResponse<ProjectWithClient>>("/projects").then((projects) => {
       setData({ projects: projects.data });
     });
     api<ApiListResponse<Task>>("/tasks").then((res) => setTasks(res.data));
-    api<ApiListResponse<ProjectFinancialSummary>>("/projects/financial-summary").then(
-      (res) => setFinancialSummaries(res.data),
-    );
-  }, [authenticated]);
+  }, [authenticated, user, router, mobile, employeeMobile]);
 
-  if (!authenticated) return null;
+  if (!authenticated || mobile === null) return null;
 
-  const activeProjects =
-    data?.projects.filter((p) => p.status === "active") ?? [];
+  const today = todayDateInputValue();
+  const visibleMilestones = showAllMilestones
+    ? milestones
+    : milestones.slice(0, 10);
 
   const projectById = Object.fromEntries(
     (data?.projects ?? []).map((p) => [p.id, p]),
   );
-
-  // Sum task logged hours per project (tasks cover tagged time entries)
-  const projectLoggedHours: Record<string, number> = {};
-  for (const t of tasks) {
-    projectLoggedHours[t.projectId] =
-      (projectLoggedHours[t.projectId] ?? 0) + Number(t.loggedHours);
-  }
 
   // Tasks at ≥ 80% of their hour budget (includes over-budget)
   const nearingCapTasks = tasks
@@ -64,160 +88,144 @@ export default function Home() {
     .filter((t) => t.pct >= 0.8)
     .sort((a, b) => b.pct - a.pct);
 
-  // Active projects with an hours budget that's been exceeded
-  const overBudgetProjects = activeProjects
-    .filter((p) => p.budgetHours != null && Number(p.budgetHours) > 0)
-    .map((p) => ({
-      ...p,
-      logged: projectLoggedHours[p.id] ?? 0,
-      budget: Number(p.budgetHours),
-    }))
-    .filter((p) => p.logged > p.budget)
-    .sort((a, b) => b.logged / b.budget - a.logged / a.budget);
-
-  // Greeting based on time of day
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-
   return (
     <AppShell>
-      <div className="max-w-6xl mx-auto p-8">
+      {employeeMobile ? <div className="mx-auto max-w-6xl"><EmployeeDashboard /></div> : (
+      <div className="max-w-6xl mx-auto md:p-8">
         {/* Header */}
-        <div className="mb-8">
+        <div className="mb-8 hidden md:block">
           <h1 className="text-3xl font-semibold tracking-tight text-gray-900 dark:text-gray-100">
-            {greeting}, {user?.name?.split(" ")[0]}
+            Dashboard
           </h1>
-          <p className="text-gray-500 dark:text-gray-400 mt-1.5 text-sm">
-            Here&apos;s what&apos;s happening with your projects.
-          </p>
         </div>
-        <div className="mb-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">Projects</h2>
-            <Link
-              href="/projects"
-              className="text-xs text-[#BA7A61] hover:underline mr-2"
-            >
-              View all
-            </Link>
-          </div>
+        <AssignedTasksSummary />
+
+        <section className="mb-6" aria-labelledby="upcoming-milestones-heading">
+          <h2
+            id="upcoming-milestones-heading"
+            className="text-lg font-semibold mb-3"
+          >
+            Upcoming Milestones
+          </h2>
           <Card padding={false} className="overflow-hidden">
-            <div className="p-2">
-              <ProjectTable
-                projects={activeProjects}
-                emptyMessage="No active projects yet."
-                framed={false}
-                maxRows={10}
-              />
-            </div>
-          </Card>
-        </div>
-
-        {/* Projects Over Hours Budget */}
-        {overBudgetProjects.length > 0 && (
-          <div className="mb-6">
-            <h2 className="text-lg font-semibold mb-3">Projects Over Hours Budget</h2>
-            <div className="rounded-lg border border-red-200 dark:border-red-900/50 bg-white dark:bg-gray-800 overflow-hidden">
-              {overBudgetProjects.map((p, i) => {
-                const pct = Math.min(p.logged / p.budget, 2);
-                return (
-                  <div
-                    key={p.id}
-                    className={`px-4 py-3 flex items-center gap-4 ${i < overBudgetProjects.length - 1 ? "border-b border-gray-100 dark:border-gray-700/50" : ""}`}
-                  >
-                    <div className="flex-1 min-w-0">
-                      <Link
-                        href={`/projects/${p.id}`}
-                        className="text-sm font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
-                      >
-                        {p.name}
-                      </Link>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                        {p.client.name}
-                      </p>
-                    </div>
-                    <div className="w-32 shrink-0">
-                      <div className="h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-red-500"
-                          style={{ width: `${Math.min(pct * 100, 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                    <p className="text-sm tabular-nums text-red-600 dark:text-red-400 font-medium shrink-0">
-                      {p.logged.toFixed(1)}h / {p.budget.toFixed(1)}h
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Projects Over Dollar Budget */}
-        {user?.isAdmin && (() => {
-          const overFinancial = financialSummaries
-            .filter(
-              (p) =>
-                p.budgetCents != null &&
-                Number(p.budgetCents) > 0 &&
-                Number(p.budgetUsedCents) > Number(p.budgetCents),
-            )
-            .sort(
-              (a, b) =>
-                Number(b.budgetUsedCents) / Number(b.budgetCents) -
-                Number(a.budgetUsedCents) / Number(a.budgetCents),
-            );
-          if (overFinancial.length === 0) return null;
-          return (
-            <div className="mb-6">
-              <h2 className="text-lg font-semibold mb-3">Projects Over Dollar Budget</h2>
-              <div className="rounded-lg border border-red-200 dark:border-red-900/50 bg-white dark:bg-gray-800 overflow-hidden">
-                {overFinancial.map((p, i) => {
-                  const budgetCents = Number(p.budgetCents);
-                  const usedCents = Number(p.budgetUsedCents);
-                  const ratio = budgetCents > 0 ? usedCents / budgetCents : 2;
-                  const overBy = usedCents - budgetCents;
-                  return (
-                    <div
-                      key={p.id}
-                      className={`px-4 py-3 flex items-center gap-4 ${i < overFinancial.length - 1 ? "border-b border-gray-100 dark:border-gray-700/50" : ""}`}
-                    >
-                      <div className="flex-1 min-w-0">
-                        <Link
-                          href={`/projects/${p.id}`}
-                          className="text-sm font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
+            {milestonesLoading ? (
+              <p className="p-5 text-sm text-gray-500 dark:text-gray-400">
+                Loading milestones…
+              </p>
+            ) : milestonesError ? (
+              <p
+                role="alert"
+                className="p-5 text-sm text-red-600 dark:text-red-400"
+              >
+                {milestonesError}
+              </p>
+            ) : milestones.length === 0 ? (
+              <p className="p-5 text-sm text-gray-500 dark:text-gray-400">
+                No upcoming milestones with a due date.
+              </p>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[32rem] text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
+                        <th
+                          scope="col"
+                          className="px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400"
                         >
-                          {p.name}
-                        </Link>
-                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                          {p.client.name}
-                        </p>
-                      </div>
-                      <div className="w-32 shrink-0">
-                        <div className="h-1.5 rounded-full bg-gray-100 dark:bg-gray-700 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-red-500"
-                            style={{ width: `${Math.min(ratio * 100, 100)}%` }}
-                          />
-                        </div>
-                      </div>
-                      <p className="text-sm tabular-nums text-red-600 dark:text-red-400 font-medium shrink-0">
-                        ${(overBy / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })} over
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })()}
+                          Milestone
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400"
+                        >
+                          Project
+                        </th>
+                        <th
+                          scope="col"
+                          className="w-40 px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400"
+                        >
+                          Due date
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleMilestones.map((milestone) => (
+                        <tr
+                          key={milestone.id}
+                          className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0"
+                        >
+                          <td className="px-4 py-3">
+                            <Link
+                              href={`/projects/${milestone.projectId}#milestones`}
+                              className="row-link font-medium hover:text-emerald-600 dark:hover:text-emerald-400"
+                            >
+                              {milestone.name}
+                            </Link>
+                          </td>
+                          <td className="px-4 py-3">
+                            <Link
+                              href={`/projects/${milestone.projectId}`}
+                              className="hover:text-emerald-600 dark:hover:text-emerald-400"
+                            >
+                              {milestone.project.name}
+                              {milestone.project.code
+                                ? ` - #${milestone.project.code}`
+                                : ""}
+                            </Link>
+                            <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                              {milestone.client.name}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap tabular-nums">
+                            <time dateTime={milestone.date}>
+                              {formatDateString(milestone.date, {
+                                month: "short",
+                                day: "numeric",
+                                year: "numeric",
+                              })}
+                            </time>
+                            {milestone.date < today ? (
+                              <span className="mt-0.5 block text-xs font-medium text-red-600 dark:text-red-400">
+                                Overdue
+                              </span>
+                            ) : milestone.date === today ? (
+                              <span className="mt-0.5 block text-xs font-medium text-amber-600 dark:text-amber-400">
+                                Due today
+                              </span>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {milestones.length > 10 && (
+                  <div className="border-t border-gray-200 dark:border-gray-700 px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllMilestones((value) => !value)}
+                      className="text-sm font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+                    >
+                      {showAllMilestones
+                        ? "Show fewer"
+                        : `Show all ${milestones.length} milestones`}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </Card>
+        </section>
+
+        <DashboardProjectBudgets />
 
         {/* Tasks Nearing Budget */}
         {nearingCapTasks.length > 0 && (
           <div className="mb-6">
-            <h2 className="text-lg font-semibold mb-3">Tasks Nearing Budget</h2>
+            <h2 className="text-lg font-semibold mb-3">
+              Project Tasks Nearing Budget
+            </h2>
             <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
               {nearingCapTasks.map((t, i) => {
                 const over = t.pct > 1;
@@ -225,12 +233,12 @@ export default function Home() {
                 return (
                   <div
                     key={t.id}
-                    className={`px-4 py-3 flex items-center gap-4 ${i < nearingCapTasks.length - 1 ? "border-b border-gray-100 dark:border-gray-700/50" : ""}`}
+                    className={`linked-row px-4 py-3 flex items-center gap-4 ${i < nearingCapTasks.length - 1 ? "border-b border-gray-100 dark:border-gray-700/50" : ""}`}
                   >
                     <div className="flex-1 min-w-0">
                       <Link
                         href={`/projects/${t.projectId}`}
-                        className="text-sm font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
+                        className="row-link text-sm font-medium hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors truncate block"
                       >
                         {t.name}
                       </Link>
@@ -248,8 +256,11 @@ export default function Home() {
                         />
                       </div>
                     </div>
-                    <p className={`text-sm tabular-nums font-medium shrink-0 ${over ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400"}`}>
-                      {Number(t.loggedHours).toFixed(1)}h / {Number(t.budgetHours).toFixed(1)}h
+                    <p
+                      className={`text-sm tabular-nums font-medium shrink-0 ${over ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400"}`}
+                    >
+                      {Number(t.loggedHours).toFixed(1)}h /{" "}
+                      {Number(t.budgetHours).toFixed(1)}h
                     </p>
                   </div>
                 );
@@ -270,6 +281,7 @@ export default function Home() {
           <QuickAction href="/documents" label="Link Document" icon="📎" />
         </div>
       </div>
+      )}
     </AppShell>
   );
 }

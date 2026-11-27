@@ -17,9 +17,39 @@
   --color-warm-bg: #fafaf8;
 }
 
+@layer components {
+  .date-input {
+    display: block;
+    appearance: none;
+    inline-size: 100%;
+    min-inline-size: 0;
+    box-sizing: border-box;
+  }
+
+  .date-input::-webkit-date-and-time-value {
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .select-inset-caret {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.75rem center;
+    background-size: 1rem;
+  }
+}
+
 @layer base {
   body {
     background-color: var(--color-warm-bg);
+  }
+
+  button:enabled:not([aria-disabled="true"]),
+  input[type="date"]:enabled:not([readonly]),
+  input:is([type="button"], [type="submit"], [type="reset"]):enabled:not([aria-disabled="true"]),
+  [role="button"]:not(:disabled):not([aria-disabled="true"]) {
+    cursor: pointer;
   }
 
   :where(.dark input, .dark textarea, .dark select) {
@@ -32,6 +62,34 @@
   }
   .dark {
     --color-header: var(--color-dusk);
+  }
+
+  /* Stretch the primary link over its row while keeping other actions usable. */
+  .linked-row {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .linked-row:hover,
+  .linked-row:focus-within {
+    background-color: var(--color-gray-50);
+  }
+
+  .dark .linked-row:hover,
+  .dark .linked-row:focus-within {
+    background-color: var(--color-gray-700);
+  }
+
+  .row-link::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
+
+  .linked-row :is(a, button, input, select, textarea, label):not(.row-link) {
+    position: relative;
+    z-index: 2;
   }
 
   h1,
