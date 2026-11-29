@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import type { RawBodyRequest } from "@nestjs/common";
 import type { Request } from "express";
+import { activityError } from "../invoices/invoice-activity";
 import { Public } from "../auth/public.decorator";
 import { WebhooksService } from "./webhooks.service";
 import { QuickbooksService } from "../quickbooks/quickbooks.service";
@@ -30,7 +31,7 @@ interface QboPayment {
   }>;
 }
 
-type WebhookEvent = { realmId: string; entity: string; operation: string; id: string };
+type WebhookEvent = { realmId: string; entity: string; operation: string; id: string; eventId?: string };
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -67,7 +68,7 @@ function parseEvents(payload: unknown): WebhookEvent[] {
     }
     const match = /^qbo\.([a-z]+)\.([a-z]+)\.v\d+$/i.exec(event.type);
     if (!match) throw new BadRequestException("Invalid QuickBooks event type.");
-    return { realmId: event.intuitaccountid, entity: match[1].toLowerCase(), operation: match[2].toLowerCase(), id: event.intuitentityid };
+    return { realmId: event.intuitaccountid, entity: match[1].toLowerCase(), operation: match[2].toLowerCase(), id: event.intuitentityid, eventId: typeof event.id === "string" ? event.id : undefined };
   });
 }
 
@@ -108,9 +109,11 @@ export class WebhooksController {
       if (event.realmId !== conn.realmId) continue;
       try {
         if (event.entity === "invoice" && ["create", "created", "update", "updated", "emailed", "void", "voided"].includes(event.operation)) {
-          await this.refreshInvoice(event.id, refreshed);
+          await this.refreshInvoice(event.id, refreshed, event);
         } else if (event.entity === "payment" && ["create", "created", "update", "updated", "void", "voided"].includes(event.operation)) {
-          await this.handlePaymentEvent(event.id, refreshed);
+          await this.handlePaymentEvent(event.id, refreshed, event);
+        } else if (event.entity === "invoice" || event.entity === "payment") {
+          await this.webhooksService.recordEvent(event, "ignored", `Received a QuickBooks ${event.entity} ${event.operation} notification. This event does not automatically update invoice status.`);
         }
       } catch (error) {
         failed = true;
@@ -121,34 +124,57 @@ export class WebhooksController {
     if (failed) throw new ServiceUnavailableException("Some QuickBooks events could not be processed. Please retry delivery.");
   }
 
-  private async refreshInvoice(qboInvoiceId: string, refreshed: Set<string>): Promise<void> {
-    if (refreshed.has(qboInvoiceId)) return;
-    const result = await this.qbo.qboGet<{ Invoice?: QboInvoice }>(
-      `/invoice/${encodeURIComponent(qboInvoiceId)}`,
-    );
-    const inv = result.Invoice;
-    if (!inv || inv.Id !== qboInvoiceId) throw new Error("QuickBooks returned an unexpected invoice.");
-    if (inv.PrivateNote?.startsWith("Voided")) {
-      await this.webhooksService.updateInvoiceStatus(qboInvoiceId, "void");
-    } else if (typeof inv.Balance === "number" && Number.isFinite(inv.Balance) && inv.Balance >= 0) {
-      await this.webhooksService.updateInvoiceStatus(qboInvoiceId,
-        inv.Balance === 0 ? "paid" : inv.EmailStatus === "EmailSent" ? "sent" : "draft");
-    } else {
-      throw new Error("QuickBooks invoice balance is missing or invalid.");
+  private async refreshInvoice(qboInvoiceId: string, refreshed: Set<string>, event: WebhookEvent): Promise<void> {
+    if (refreshed.has(qboInvoiceId)) {
+      await this.webhooksService.recordEvent(event, "ignored", "Received another notification for an invoice already refreshed in this delivery.", qboInvoiceId);
+      return;
     }
-    refreshed.add(qboInvoiceId);
+    try {
+      const result = await this.qbo.qboGet<{ Invoice?: QboInvoice }>(
+        `/invoice/${encodeURIComponent(qboInvoiceId)}`,
+      );
+      const inv = result.Invoice;
+      if (!inv || inv.Id !== qboInvoiceId) throw new Error("QuickBooks returned an unexpected invoice.");
+      if (inv.PrivateNote?.startsWith("Voided")) {
+        await this.webhooksService.updateInvoiceStatus(qboInvoiceId, "void");
+      } else if (typeof inv.Balance === "number" && Number.isFinite(inv.Balance) && inv.Balance >= 0) {
+        await this.webhooksService.updateInvoiceStatus(qboInvoiceId,
+          inv.Balance === 0 ? "paid" : inv.EmailStatus === "EmailSent" ? "sent" : "draft");
+      } else {
+        throw new Error("QuickBooks invoice balance is missing or invalid.");
+      }
+      refreshed.add(qboInvoiceId);
+      const status = inv.PrivateNote?.startsWith("Voided") ? "void" : inv.Balance === 0 ? "paid" : inv.EmailStatus === "EmailSent" ? "sent" : "draft";
+      await this.webhooksService.recordEvent(event, "success", `QuickBooks ${event.entity} notification processed. Current invoice status: ${status}.`, qboInvoiceId);
+    } catch (error) {
+      await this.webhooksService.recordEvent(event, "error", `QuickBooks ${event.entity} notification failed. ${activityError(error)}`, qboInvoiceId);
+      throw error;
+    }
   }
 
-  private async handlePaymentEvent(qboPaymentId: string, refreshed: Set<string>): Promise<void> {
-    const result = await this.qbo.qboGet<{ Payment?: QboPayment }>(
-      `/payment/${encodeURIComponent(qboPaymentId)}`,
-    );
-    const payment = result.Payment;
-    if (!payment || payment.Id !== qboPaymentId) throw new Error("QuickBooks returned an unexpected payment.");
+  private async handlePaymentEvent(qboPaymentId: string, refreshed: Set<string>, event: WebhookEvent): Promise<void> {
+    let payment: QboPayment;
+    try {
+      const result = await this.qbo.qboGet<{ Payment?: QboPayment }>(
+        `/payment/${encodeURIComponent(qboPaymentId)}`,
+      );
+      if (!result.Payment || result.Payment.Id !== qboPaymentId) throw new Error("QuickBooks returned an unexpected payment.");
+      payment = result.Payment;
+    } catch (error) {
+      await this.webhooksService.recordEvent(event, "error", `QuickBooks payment could not be read. ${activityError(error)}`);
+      throw error;
+    }
+    let failed = false;
+    let referenced = false;
     for (const line of payment.Line ?? []) {
       for (const txn of line.LinkedTxn ?? []) {
-        if (txn.TxnType === "Invoice") await this.refreshInvoice(txn.TxnId, refreshed);
+        if (txn.TxnType !== "Invoice") continue;
+        referenced = true;
+        try { await this.refreshInvoice(txn.TxnId, refreshed, event); }
+        catch { failed = true; }
       }
     }
+    if (!referenced) await this.webhooksService.recordEvent(event, "ignored", "QuickBooks payment notification did not reference an invoice.");
+    if (failed) throw new Error("Some invoices linked to this payment could not be refreshed.");
   }
 }

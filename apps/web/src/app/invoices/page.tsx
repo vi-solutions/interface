@@ -25,7 +25,6 @@ import {
   PageHeader,
   Button,
   Card,
-  Badge,
   EmptyState,
   ErrorAlert,
 } from "@/components/ui";
@@ -55,20 +54,18 @@ function formatMoney(cents: number) {
   });
 }
 
-function statusColor(
-  status: string,
-): "gray" | "blue" | "emerald" | "amber" | "red" {
+function statusColor(status: string): string {
   switch (status) {
     case "draft":
-      return "gray";
+      return "text-gray-800 dark:text-gray-200";
     case "sent":
-      return "blue";
+      return "text-blue-800 dark:text-blue-200";
     case "paid":
-      return "emerald";
+      return "text-sage-dark dark:text-dusk-light";
     case "void":
-      return "red";
+      return "text-red-800 dark:text-red-200";
     default:
-      return "gray";
+      return "text-gray-800 dark:text-gray-200";
   }
 }
 
@@ -574,7 +571,6 @@ export default function InvoicesPage() {
 
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([]);
   const [search, setSearch] = useState("");
-  const [syncing, setSyncing] = useState(false);
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -612,25 +608,6 @@ export default function InvoicesPage() {
   }, [authenticated, currentUser, router, loadInvoices]);
 
   if (!authenticated || !currentUser?.isAdmin) return null;
-
-  async function handleSync() {
-    setSyncing(true);
-    setError(null);
-    try {
-      const { data } = await api<ApiResponse<{ synced: number; failed: Array<{ id: string; message: string }> }>>(
-        "/invoices/sync", { method: "POST" },
-      );
-      await loadInvoices();
-      if (data.failed.length) {
-        setError(data.failed.map((item) => `Invoice ${item.id}: ${item.message}`).join(" "));
-        addToast(`${data.synced} synced; ${data.failed.length} could not sync`, "error");
-      } else {
-        addToast(data.synced ? `${data.synced} invoice${data.synced === 1 ? "" : "s"} synced from QuickBooks` : "No linked invoices to sync", data.synced ? "success" : "info");
-      }
-    } catch (error) {
-      addToast(error instanceof Error ? error.message : "Failed to sync invoices", "error");
-    } finally { setSyncing(false); }
-  }
 
   async function handlePreview(
     projectId: string,
@@ -688,10 +665,7 @@ export default function InvoicesPage() {
         >
           {!showNew && (
             <>
-              <Button variant="secondary" onClick={handleSync} disabled={syncing} title="Pull the latest linked invoices from QuickBooks">
-                {syncing ? "Syncing…" : "Sync now"}
-              </Button>
-              <Button onClick={() => setShowNew(true)} disabled={syncing}>New Invoice</Button>
+              <Button onClick={() => setShowNew(true)}>New Invoice</Button>
             </>
           )}
         </PageHeader>
@@ -776,9 +750,9 @@ export default function InvoicesPage() {
                       {formatMoney(inv.totalCents)}
                     </td>
                     <td className="px-5 py-3">
-                      <Badge color={statusColor(inv.status)}>
+                      <span className={`font-medium capitalize ${statusColor(inv.status)}`}>
                         {inv.status}
-                      </Badge>
+                      </span>
                     </td>
                     <td className="px-5 py-3">
                       {inv.qboInvoiceId ? (

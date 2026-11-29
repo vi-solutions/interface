@@ -638,7 +638,7 @@ export class QuickbooksService {
     dueDate?: string;
     lineItems: InvoiceLineItemDto[];
     memo?: string;
-  }): Promise<{ id: string; number: string | null }> {
+  }): Promise<{ id: string; number: string | null; syncToken: string }> {
     const lines = await this.buildInvoiceLines(params.lineItems);
 
     const body: Record<string, unknown> = {
@@ -653,18 +653,18 @@ export class QuickbooksService {
     if (params.customerEmail)
       body.BillEmail = { Address: params.customerEmail };
 
-    const result = await this.qboPost<{ Invoice: { Id: string; DocNumber?: string | null } }>(
+    const result = await this.qboPost<{ Invoice: { Id: string; DocNumber?: string | null; SyncToken: string } }>(
       "/invoice",
       body,
     );
-    return { id: result.Invoice.Id, number: result.Invoice.DocNumber || null };
+    return { id: result.Invoice.Id, number: result.Invoice.DocNumber || null, syncToken: result.Invoice.SyncToken };
   }
 
-  /** Read-only pull used by the manual invoice sync. Never writes to QBO. */
+  /** Read-only pull when an invoice opens. Never writes to QBO. */
   async getInvoiceForSync(qboId: string) {
     const { Invoice: invoice } = await this.qboGet<{
       Invoice: {
-        Id: string; CustomerRef: { value: string }; DocNumber?: string;
+        Id: string; SyncToken: string; CustomerRef: { value: string }; DocNumber?: string;
         DueDate?: string; CustomerMemo?: { value: string }; PrivateNote?: string;
         EmailStatus?: string; Balance: number;
         Line: Array<{
@@ -674,11 +674,13 @@ export class QuickbooksService {
       };
     }>(`/invoice/${encodeURIComponent(qboId)}`);
     if (!invoice || invoice.Id !== qboId) throw new BadRequestException("QuickBooks returned an unexpected invoice.");
+    if (typeof invoice.SyncToken !== "string" || !invoice.SyncToken) throw new BadRequestException("QuickBooks returned no invoice version; it was left unchanged.");
     const voided = !!invoice.PrivateNote?.startsWith("Voided");
     if (!voided && invoice.Line.some((line) => !["SalesItemLineDetail", "SubTotalLineDetail"].includes(line.DetailType))) {
       throw new BadRequestException("This invoice contains unsupported QuickBooks line types; it was left unchanged.");
     }
     return {
+      syncToken: invoice.SyncToken,
       customerRef: invoice.CustomerRef.value,
       number: invoice.DocNumber || null,
       notes: invoice.CustomerMemo?.value || null,
@@ -732,10 +734,10 @@ export class QuickbooksService {
       lineItems: InvoiceLineItemDto[];
       memo?: string;
     },
-  ): Promise<void> {
+  ): Promise<string> {
     const existing = await this.getInvoiceEditSnapshot(qboId);
     if (existing.syncToken !== params.expectedSyncToken) {
-      throw new ConflictException("This invoice changed in QuickBooks. Review the current QBO invoice again before saving.");
+      throw new ConflictException("This invoice changed in QuickBooks while you were editing. Your edits have been kept. Reopen the invoice to load the latest version before trying again.");
     }
     if (existing.customerRef !== params.customerRef) {
       throw new ConflictException("The destination project's client does not match the QBO invoice customer. Choose a project whose client matches the QBO invoice customer.");
@@ -745,7 +747,7 @@ export class QuickbooksService {
     }
     const lines = await this.buildInvoiceLines(params.lineItems);
 
-    await this.qboPost("/invoice", {
+    const result = await this.qboPost<{ Invoice: { SyncToken: string } }>("/invoice", {
       Id: qboId,
       SyncToken: params.expectedSyncToken,
       sparse: true,
@@ -755,6 +757,10 @@ export class QuickbooksService {
       GlobalTaxCalculation: "TaxExcluded",
       Line: lines,
     });
+    if (typeof result.Invoice?.SyncToken !== "string" || !result.Invoice.SyncToken) {
+      throw new BadRequestException("QuickBooks saved the invoice but returned no version. Reopen the invoice to sync before editing again.");
+    }
+    return result.Invoice.SyncToken;
   }
 
   async deleteInvoice(qboId: string): Promise<void> {

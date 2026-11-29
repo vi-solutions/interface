@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  Header,
   Post,
   Patch,
   Delete,
@@ -33,23 +34,19 @@ export class InvoicesController {
   }
 
   @Get(":id")
+  @Header("Cache-Control", "no-store")
   findById(@Param("id", ParseUUIDPipe) id: string) {
-    return this.invoicesService.findById(id).then((data) => ({ data }));
+    return this.invoicesService.openInvoice(id).then((data) => ({ data }));
   }
 
-  @Get(":id/quickbooks")
-  quickbooksSnapshot(
+  @Get(":id/activity")
+  activity(
     @Param("id", ParseUUIDPipe) id: string,
+    @Query("offset") offset: string | undefined,
     @Req() req: { user: { isAdmin: boolean } },
   ) {
     if (!req.user.isAdmin) throw new ForbiddenException("Admin access required");
-    return this.invoicesService.getQuickbooksSnapshot(id).then((data) => ({ data }));
-  }
-
-  @Post("sync")
-  sync(@Req() req: { user: { isAdmin: boolean } }) {
-    if (!req.user.isAdmin) throw new ForbiddenException("Admin access required");
-    return this.invoicesService.syncFromQuickbooks().then((data) => ({ data }));
+    return this.invoicesService.getActivity(id, Number(offset ?? 0)).then((data) => ({ data }));
   }
 
   @Post()

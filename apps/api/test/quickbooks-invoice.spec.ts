@@ -12,7 +12,7 @@ describe.each(["create", "update"] as const)("QuickBooks invoice %s", (operation
     jest.spyOn(internal, "getServiceItemRef").mockResolvedValue("service");
     jest.spyOn(internal, "getTaxCodeRef").mockResolvedValue("gst");
     jest.spyOn(internal, "qboGet").mockResolvedValue({ Invoice: { Id: "123", SyncToken: "1", CustomerRef: { value: "customer" }, Line: [] } });
-    const post = jest.spyOn(internal, "qboPost").mockResolvedValue({ Invoice: { Id: "123", DocNumber: "1596" } });
+    const post = jest.spyOn(internal, "qboPost").mockResolvedValue({ Invoice: { Id: "123", DocNumber: "1596", SyncToken: "2" } });
     const params = {
       customerRef: "customer", expectedSyncToken: "1", txnDate: "2026-06-30",
       lineItems: [
@@ -23,9 +23,9 @@ describe.each(["create", "update"] as const)("QuickBooks invoice %s", (operation
       ],
     };
     if (operation === "create") {
-      await expect(service.createInvoice(params)).resolves.toEqual({ id: "123", number: "1596" });
+      await expect(service.createInvoice(params)).resolves.toEqual({ id: "123", number: "1596", syncToken: "2" });
     }
-    else await service.updateInvoice("123", params);
+    else await expect(service.updateInvoice("123", params)).resolves.toBe("2");
     const body = post.mock.calls[0][1] as { Line: Array<{ Amount: number; SalesItemLineDetail: unknown }> };
     expect(body).not.toHaveProperty("DocNumber");
     if (operation === "update") expect(body).not.toHaveProperty("TxnDate");
@@ -64,7 +64,7 @@ describe("QuickBooks invoice number lookup", () => {
 });
 
 describe("QuickBooks edit protection", () => {
-  it("refuses to overwrite a QBO invoice changed since review", async () => {
+  it("refuses to overwrite a QBO invoice changed since the invoice was opened", async () => {
     const service = new QuickbooksService({} as never);
     jest.spyOn(service, "getInvoiceEditSnapshot").mockResolvedValue({ syncToken: "8", canUpdate: true, customerRef: "customer-1" } as never);
     const post = jest.spyOn(service, "qboPost");
@@ -109,7 +109,7 @@ describe.each(["create", "update"] as const)("expense invoice income mapping on 
     const expenses = jest.spyOn(internal, "getBillableExpenseItemRef").mockResolvedValue("expense-item");
     jest.spyOn(internal, "getTaxCodeRef").mockResolvedValue("gst");
     jest.spyOn(service, "getInvoiceEditSnapshot").mockResolvedValue({ syncToken: "1", canUpdate: true, customerRef: "customer" } as never);
-    const post = jest.spyOn(service, "qboPost").mockResolvedValue({ Invoice: { Id: "2824", DocNumber: "1596" } });
+    const post = jest.spyOn(service, "qboPost").mockResolvedValue({ Invoice: { Id: "2824", DocNumber: "1596", SyncToken: "2" } });
     const save = (lineItems: import("@interface/shared").InvoiceLineItemDto[]) => {
       const params = { customerRef: "customer", expectedSyncToken: "1", txnDate: "2026-06-30", lineItems };
       return operation === "create" ? service.createInvoice(params) : service.updateInvoice("2824", params);
@@ -191,8 +191,8 @@ describe("Billable Expenses product mapping", () => {
   });
 });
 
-describe("QuickBooks manual invoice pull", () => {
-  const invoice = { Id: "123", CustomerRef: { value: "customer" }, DocNumber: "1596", Balance: 25, EmailStatus: "NotSet", Line: [
+describe("QuickBooks automatic invoice pull", () => {
+  const invoice = { Id: "123", SyncToken: "7", CustomerRef: { value: "customer" }, DocNumber: "1596", Balance: 25, EmailStatus: "NotSet", Line: [
     { DetailType: "SalesItemLineDetail", Description: "Mileage", Amount: 7.2, SalesItemLineDetail: { Qty: 10, UnitPrice: 0.72, ItemRef: { name: "Billable Expenses" } } },
   ] };
   it.each([
@@ -206,6 +206,11 @@ describe("QuickBooks manual invoice pull", () => {
     expect(result.status).toBe(status);
     expect(result.lineItems[0]).toEqual({ description: "Mileage", quantity: 10, unitCents: 72, totalCents: 720, expense: true });
     expect(post).not.toHaveBeenCalled();
+  });
+  it("requires a version before trusting a pulled invoice", async () => {
+    const service = new QuickbooksService({} as never);
+    jest.spyOn(service, "qboGet").mockResolvedValue({ Invoice: { ...invoice, SyncToken: undefined } });
+    await expect(service.getInvoiceForSync("123")).rejects.toThrow("no invoice version");
   });
   it("rejects unsupported lines instead of silently discarding them", async () => {
     const service = new QuickbooksService({} as never);

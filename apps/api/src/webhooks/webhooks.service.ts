@@ -1,6 +1,7 @@
 import { Injectable, Logger, Inject } from "@nestjs/common";
 import { Pool } from "pg";
 import { createHmac, timingSafeEqual } from "crypto";
+import { recordInvoiceActivity } from "../invoices/invoice-activity";
 import { DATABASE_POOL } from "../db/database.module";
 
 @Injectable()
@@ -33,6 +34,12 @@ export class WebhooksService {
     } catch {
       return false;
     }
+  }
+
+  async recordEvent(event: { entity: string; id: string; eventId?: string }, outcome: "success" | "error" | "ignored", message: string, qboInvoiceId?: string) {
+    await recordInvoiceActivity(this.pool, { source: "webhook", outcome, message,
+      qboInvoiceId: qboInvoiceId ?? (event.entity === "invoice" ? event.id : undefined),
+      entityType: event.entity, entityId: event.id, eventId: event.eventId });
   }
 
   /** Apply the latest QBO status, including payments that were reversed. */

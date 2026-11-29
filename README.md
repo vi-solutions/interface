@@ -105,6 +105,24 @@ Delivery claims are stored per user and date to prevent duplicate reminders acro
 API instances and restarts. Failed deliveries are retried with the same email
 idempotency key. If the API starts after 4 p.m., it catches up for that weekday only.
 
+## Invoice activity history
+
+Each invoice page includes **QuickBooks activity** for admins, with timestamps,
+source, result, and a short summary. Only QuickBooks webhook, manual sync, and
+automatic sync events are shown; Dashboard-originated events are excluded.
+Successful checks with no changes are omitted, including previously recorded
+no-change checks. Automatic invoice updates list the fields that changed,
+including line-item details, without copying their values into the history.
+Use **Refresh history** to check for new entries and **Load older activity**
+to page through the QuickBooks history.
+
+Migration `040_invoice_activity.sql` creates the history table. Recording begins
+when that migration and code are deployed; previous events are not backfilled.
+Only verified notifications for the connected company are attributed to invoices.
+Unverified requests cannot safely be associated with an invoice. Payment lookup
+failures are associated through previously or subsequently recorded links to that
+payment when available. Stored summaries exclude raw payloads and credentials.
+
 ## QuickBooks webhook status updates
 
 `POST /webhooks/quickbooks` accepts Intuit's legacy notifications and CloudEvents
@@ -121,37 +139,45 @@ stay void. Repeated status updates do not change the record again.
 
 QBO or database failures return HTTP 503 so Intuit can retry. Processing currently
 runs within the request, without a durable background queue. These webhooks update
-status only; **Sync now** pulls invoice content changes. No events import QBO-only
+status only; opening an invoice pulls its content changes. No events import QBO-only
 invoices or reassign projects or clients.
 
-## Manually syncing invoices
+## Automatic invoice checks
 
-Admins can select **Sync now** on the Invoices page to pull existing linked
-invoices from QuickBooks. This refreshes invoice numbers, line items, notes, due
-dates, and sent/paid/void status. Totals remain the sum of line amounts before tax,
-consistent with Dashboard-created invoices. Project associations and billing
-periods stay fixed. Unlinked drafts and QBO-only invoices are not imported.
+Opening an invoice checks its current QuickBooks `SyncToken` against the version
+stored with the Dashboard copy. A changed version (or payment status) refreshes
+its invoice number, line items, notes, due date, and status in a transaction.
+A notice confirms whether it was refreshed or was already up to date. Existing
+invoices without a stored version refresh on their first open. Unlinked drafts
+remain local. There is no manual sync button or bulk sync endpoint.
 
-This action never writes to QuickBooks. Each local invoice updates in a transaction;
-customer mismatches, unsupported QBO line types, or concurrent local edits leave
-that invoice unchanged and appear in the sync results. Other invoices continue.
-The button runs on demand; it does not enable scheduled syncing or webhooks.
+The check never writes to QuickBooks. Totals remain the sum of line amounts before
+tax. Project associations and billing periods stay fixed; locally voided invoices
+stay void. Customer mismatches, unsupported lines, or QBO failures leave the saved
+copy available with a notice and disable editing until a successful check. Concurrent
+local changes trigger a fresh check once before reporting a conflict.
+
+Apply `041_invoice_sync_version.sql` after the activity-history migration before
+running this code. It stores the QBO version and allows automatic-check history.
 
 ## Editing linked invoices
 
-The invoice editor has one **Save** action. For linked invoices, review the current
-QuickBooks invoice first; saving then updates that same QBO invoice and the
-Dashboard record. Their IDs stay fixed. The destination project's client must
-match the QBO invoice customer. Reassigning an invoice does not move its underlying
-time and expense records.
+Saving a linked invoice checks the version the user opened against both the stored
+copy and current QuickBooks version. The same token is sent with the QBO update,
+so QuickBooks can reject a change made between the check and the write. A conflict
+keeps the user's edits in the form and asks them to reopen the invoice to load the
+latest version. There is no separate manual review step. Successful creation and
+saves retain QBO's returned version for the next check.
 
-Saving replaces the linked invoice's line items, notes, and due date. A QBO version
-check blocks stale edits. Unsupported QBO line types and voided invoices cannot be
-overwritten. Edited quantities are kept exactly; the half-hour rounding rule
-applies when creating invoices, not editing. A failed QBO update does not save the
-proposed Dashboard changes. QBO and PostgreSQL do not share a transaction: if a QBO
-write succeeds but the local write fails, review QBO again and retry the save.
-Unlinked drafts can still be edited before their initial sync.
+Saving updates the same QBO invoice and Dashboard record; IDs stay fixed. The
+destination project's client must match the QBO customer. Reassigning an invoice
+does not move its time and expenses. Saving replaces line items, notes, and due
+date. Voided invoices and unsupported line types cannot be overwritten. Edited
+quantities stay exact; half-hour rounding applies only when creating invoices.
+
+A failed QBO update rolls back the local save. QBO and PostgreSQL do not share a
+transaction: if QBO succeeds but the local save fails, reopening pulls the latest
+QBO copy. Unlinked drafts can still be edited locally.
 
 ## Error reporting with Sentry
 

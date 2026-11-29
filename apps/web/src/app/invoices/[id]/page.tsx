@@ -7,7 +7,6 @@ import type {
   ApiResponse,
   ApiListResponse,
   ProjectWithClient,
-  QboInvoiceEditSnapshot,
   InvoiceWithDetails,
   InvoiceLineItemDto,
   InvoiceLineItemType,
@@ -16,6 +15,7 @@ import { api } from "@/lib/api";
 import { formatDateString } from "@/lib/dates";
 import { useRequireAuth } from "@/lib/use-require-auth";
 import { AppShell } from "@/components/app-shell";
+import { InvoiceActivityHistory } from "@/components/invoice-activity-history";
 import { InvoiceContributionTool } from "@/components/invoice-contribution-tool";
 import { InvoiceRoundingSummaryPanel } from "@/components/invoice-rounding-summary";
 import { PageHeader, Button, Card, ErrorAlert } from "@/components/ui";
@@ -73,17 +73,21 @@ export default function InvoiceDetailPage() {
   const [editDueDate, setEditDueDate] = useState("");
   const [editProjectId, setEditProjectId] = useState("");
   const [projects, setProjects] = useState<ProjectWithClient[]>([]);
-  const [qboSnapshot, setQboSnapshot] = useState<QboInvoiceEditSnapshot | null>(null);
-  const [reviewingQbo, setReviewingQbo] = useState(false);
 
   useEffect(() => {
     if (!authenticated || !params.id) return;
-    api<ApiResponse<InvoiceWithDetails>>(`/invoices/${params.id}`)
-      .then((res) => setInvoice(res.data))
-      .catch((e) =>
-        setError(e instanceof Error ? e.message : "Failed to load invoice"),
-      )
-      .finally(() => setLoading(false));
+    let active = true;
+    setLoading(true);
+    setInvoice(null);
+    setError(null);
+    setEditing(false);
+    api<ApiResponse<InvoiceWithDetails>>(`/invoices/${params.id}`, { cache: "no-store" })
+      .then((res) => { if (active) setInvoice(res.data); })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : "Failed to load invoice");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [authenticated, params.id]);
 
   if (!authenticated) return null;
@@ -113,7 +117,6 @@ export default function InvoiceDetailPage() {
       })),
     );
     setEditProjectId(invoice.projectId);
-    setQboSnapshot(null);
     api<ApiListResponse<ProjectWithClient>>("/projects?includeArchived=true")
       .then((res) => setProjects(res.data))
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load projects"));
@@ -144,21 +147,6 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  async function reviewQuickbooks() {
-    if (!invoice) return;
-    setReviewingQbo(true);
-    setQboSnapshot(null);
-    setError(null);
-    try {
-      const res = await api<ApiResponse<QboInvoiceEditSnapshot>>(`/invoices/${invoice.id}/quickbooks`);
-      setQboSnapshot(res.data);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load the QBO invoice");
-    } finally {
-      setReviewingQbo(false);
-    }
-  }
-
   async function handleSave() {
     if (!invoice) return;
     setSaving(true);
@@ -173,14 +161,15 @@ export default function InvoiceDetailPage() {
             dueDate: editDueDate || undefined,
             lineItems: editLineItems,
             projectId: editProjectId,
-            qboSyncToken: qboSnapshot?.syncToken,
+            qboSyncToken: invoice.qboSyncToken,
           }),
         },
       );
-      setInvoice(res.data);
+      setInvoice({ ...res.data, quickbooksSync: res.data.qboInvoiceId
+        ? { status: "current", message: "Saved to QuickBooks. This invoice is up to date." }
+        : res.data.quickbooksSync });
       setEditing(false);
     } catch (e) {
-      setQboSnapshot(null);
       setError(e instanceof Error ? e.message : "Failed to update invoice");
     } finally {
       setSaving(false);
@@ -206,7 +195,7 @@ export default function InvoiceDetailPage() {
           </Link>
         </div>
 
-        {loading && <p className="text-sm text-gray-400">Loading…</p>}
+        {loading && <p className="text-sm text-gray-400">Checking invoice and QuickBooks…</p>}
 
         {error && <ErrorAlert message={error} className="mb-6" />}
 
@@ -222,7 +211,7 @@ export default function InvoiceDetailPage() {
               {invoice.status !== "void" && (
                 <>
                   {!editing && !confirmVoid && (
-                    <Button onClick={startEditing}>Edit Invoice</Button>
+                    <Button onClick={startEditing} disabled={!!invoice.qboInvoiceId && (invoice.quickbooksSync?.status === "error" || !invoice.qboSyncToken)}>Edit Invoice</Button>
                   )}
                   {confirmVoid ? (
                     <div className="flex items-center gap-2">
@@ -255,6 +244,13 @@ export default function InvoiceDetailPage() {
                 </>
               )}
             </PageHeader>
+
+            {invoice.quickbooksSync && (
+              <p role="status" className={`mb-6 text-sm ${invoice.quickbooksSync.status === "error"
+                ? "text-amber-700 dark:text-amber-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+                {invoice.quickbooksSync.message}
+              </p>
+            )}
 
             {editing ? (
               <Card className="mb-6">
@@ -296,29 +292,9 @@ export default function InvoiceDetailPage() {
                 </div>
 
                 {invoice.qboInvoiceId && (
-                  <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
-                    <p className="text-sm text-gray-500 dark:text-gray-400">
-                      Save updates this invoice in QuickBooks and the Dashboard. Review the current QuickBooks invoice before saving your changes.
-                    </p>
-                    <div className="mt-3">
-                      <Button variant="secondary" onClick={reviewQuickbooks} disabled={reviewingQbo || saving}>
-                        {reviewingQbo ? "Loading QBO invoice…" : "Review Current QBO Invoice"}
-                      </Button>
-                      {qboSnapshot && (
-                        <div className="mt-3 text-sm">
-                          <p className="font-medium">Current QuickBooks invoice {qboSnapshot.invoiceNumber ? `#${qboSnapshot.invoiceNumber}` : "(unnumbered)"}</p>
-                          <p>Due: {qboSnapshot.dueDate ? formatDate(qboSnapshot.dueDate) : "—"}</p>
-                          <p className="whitespace-pre-wrap">Notes: {qboSnapshot.notes || "—"}</p>
-                          <ul className="my-2 space-y-1">
-                            {qboSnapshot.lineItems.map((line, index) => (
-                              <li key={index}>{line.description || "Service"} · {line.quantity} × {formatMoney(line.unitCents)} = {formatMoney(line.totalCents)}</li>
-                            ))}
-                          </ul>
-                          {!qboSnapshot.canUpdate && <p className="text-red-600 dark:text-red-400">This invoice cannot safely be replaced from the Dashboard. It is voided or contains unsupported line types.</p>}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+                    Saving updates QuickBooks and the Dashboard. If the invoice changes in QuickBooks while you edit, we’ll keep your edits and ask you to reopen it before saving.
+                  </p>
                 )}
 
                 <div className="overflow-x-auto mb-4">
@@ -432,7 +408,7 @@ export default function InvoiceDetailPage() {
                 <div className="flex gap-2">
                   <Button
                     onClick={handleSave}
-                    disabled={saving || editLineItems.length === 0 || (!!invoice.qboInvoiceId && !qboSnapshot?.canUpdate)}
+                    disabled={saving || editLineItems.length === 0 || (!!invoice.qboInvoiceId && (!invoice.qboSyncToken || invoice.quickbooksSync?.status === "error"))}
                   >
                     {saving ? "Saving…" : "Save"}
                   </Button>
@@ -569,6 +545,7 @@ export default function InvoiceDetailPage() {
             )}
             </>
             )}
+            <InvoiceActivityHistory invoiceId={invoice.id} refreshKey={invoice.updatedAt} />
           </>
         )}
       </div>

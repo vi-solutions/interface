@@ -98,7 +98,7 @@ describe("QuickBooks webhook signature validation", () => {
     const { controller, pool } = setup();
     const rawBody = Buffer.from(JSON.stringify([cloud()], null, 2) + "\n");
     await controller.handleWebhook({ rawBody } as RawBodyRequest<Request>, sign(rawBody));
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(pool.query.mock.calls.filter(([sql]) => sql.includes("UPDATE invoices"))).toHaveLength(1);
   });
 
   it("rejects requests when the secret or raw body is missing", async () => {
@@ -137,7 +137,7 @@ describe("QuickBooks payment status", () => {
       { name: "Invoice", operation: "Update", id: "invoice-1" },
     ] } }] });
     expect(qbo.qboGet).toHaveBeenCalledTimes(2);
-    expect(pool.query).toHaveBeenCalledTimes(1);
+    expect(pool.query.mock.calls.filter(([sql]) => sql.includes("UPDATE invoices"))).toHaveLength(1);
   });
 
 
@@ -166,7 +166,8 @@ describe("QuickBooks webhook retries", () => {
     await expect(receive([cloud()])).rejects.toMatchObject({ status: 503 });
     qbo.qboGet.mockResolvedValue({ Invoice: { Id: "invoice-1", Balance: NaN, EmailStatus: "EmailSent" } });
     await expect(receive([cloud()])).rejects.toMatchObject({ status: 503 });
-    expect(pool.query).not.toHaveBeenCalled();
+    expect(pool.query.mock.calls.filter(([sql]) => sql.includes("UPDATE invoices"))).toHaveLength(0);
+    expect(pool.query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO invoice_activity"))).toHaveLength(2);
   });
 
   it("asks for retry when QBO is disconnected", async () => {
@@ -208,5 +209,23 @@ describe("QuickBooks webhook HTTP endpoint", () => {
       const oldBody = Buffer.from(JSON.stringify(legacy()));
       expect((await post(sign(oldBody), oldBody)).status).toBe(200);
     } finally { await app.close(); }
+  });
+});
+
+describe("invoice webhook activity", () => {
+  it("records each delivery, including repeated notifications and payment-to-invoice links", async () => {
+    const { receive, pool } = setup();
+    await receive([cloud("payment", "created", "payment-1"), cloud()]);
+    const records = pool.query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO invoice_activity"));
+    expect(records).toHaveLength(2);
+    expect(records[0][1]).toEqual([null, "invoice-1", "webhook", "success", expect.stringContaining("Current invoice status: sent"), "payment", "payment-1", "event-1"]);
+    expect(records[1][1]).toEqual([null, "invoice-1", "webhook", "ignored", expect.any(String), "invoice", "invoice-1", "event-1"]);
+  });
+
+  it("records a failed payment lookup without guessing its invoice", async () => {
+    const { receive, pool, qbo } = setup();
+    qbo.qboGet.mockRejectedValueOnce(new Error("sensitive internal details"));
+    await expect(receive([cloud("payment", "updated", "payment-1")])).rejects.toMatchObject({ status: 503 });
+    expect(pool.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO invoice_activity"), [null, null, "webhook", "error", expect.not.stringContaining("sensitive"), "payment", "payment-1", "event-1"]);
   });
 });

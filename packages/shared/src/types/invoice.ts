@@ -33,6 +33,11 @@ export interface InvoiceWithDetails extends Invoice {
   project: { id: string; name: string };
   lineItems: InvoiceLineItem[];
   roundingSummary?: InvoiceRoundingSummary;
+  qboSyncToken?: string | null;
+  quickbooksSync?: {
+    status: "updated" | "current" | "error" | "unlinked";
+    message: string;
+  };
 }
 
 export interface InvoiceListItem extends Invoice {
@@ -93,7 +98,7 @@ export interface InvoicePreview {
   roundingSummary: InvoiceRoundingSummary;
 }
 
-/** Read-only QBO version shown before explicitly overwriting an invoice. */
+/** Read-only QBO snapshot used to validate an invoice update. */
 export interface QboInvoiceEditSnapshot {
   syncToken: string;
   customerRef: string;
@@ -102,4 +107,17 @@ export interface QboInvoiceEditSnapshot {
   notes: string | null;
   lineItems: Array<{ description: string; quantity: number; unitCents: number; totalCents: number }>;
   canUpdate: boolean;
+}
+
+export interface InvoiceActivity {
+  id: string;
+  source: "webhook" | "manual_sync" | "automatic_sync" | "dashboard";
+  outcome: "success" | "error" | "ignored";
+  message: string;
+  createdAt: string;
+}
+
+export interface InvoiceActivityPage {
+  items: InvoiceActivity[];
+  hasMore: boolean;
 }

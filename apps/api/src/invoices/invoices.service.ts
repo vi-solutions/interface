@@ -10,7 +10,10 @@ import { Pool } from "pg";
 import { v4 as uuid } from "uuid";
 import { DATABASE_POOL } from "../db/database.module";
 import { QuickbooksService } from "../quickbooks/quickbooks.service";
+import { recordInvoiceActivity, activityError, invoiceUpdatedFields } from "./invoice-activity";
 import type {
+  InvoiceActivity,
+  InvoiceActivityPage,
   Invoice,
   InvoiceWithDetails,
   InvoiceListItem,
@@ -316,7 +319,7 @@ export class InvoicesService {
       `SELECT i.id, i.project_id AS "projectId",
               i.period_start AS "periodStart", i.period_end AS "periodEnd",
               i.status, i.qbo_invoice_id AS "qboInvoiceId",
-              i.qbo_invoice_number AS "qboInvoiceNumber",
+              i.qbo_invoice_number AS "qboInvoiceNumber", i.qbo_sync_token AS "qboSyncToken",
               i.notes, i.due_date AS "dueDate",
               i.total_cents AS "totalCents",
               i.created_at AS "createdAt", i.updated_at AS "updatedAt",
@@ -345,7 +348,6 @@ export class InvoicesService {
       rows[0].periodEnd,
     );
 
-    await this.refreshInvoiceNumbers(rows);
     return { ...rows[0], lineItems, roundingSummary };
   }
 
@@ -389,6 +391,7 @@ export class InvoicesService {
     const conn = await this.qbo.getConnection();
     let qboInvoiceId: string | null = null;
     let qboInvoiceNumber: string | null = null;
+    let qboSyncToken: string | null = null;
     if (conn) {
       const created = await this.qbo.createInvoice({
         customerRef,
@@ -411,6 +414,7 @@ export class InvoicesService {
       });
       qboInvoiceId = created.id;
       qboInvoiceNumber = created.number;
+      qboSyncToken = created.syncToken;
     }
 
     // Persist
@@ -418,8 +422,8 @@ export class InvoicesService {
     await this.pool.query(
       `INSERT INTO invoices
          (id, project_id, period_start, period_end, status, qbo_invoice_id,
-          notes, due_date, total_cents, qbo_invoice_number)
-       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9)`,
+          notes, due_date, total_cents, qbo_invoice_number, qbo_sync_token)
+       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10)`,
       [
         invoiceId,
         dto.projectId,
@@ -430,6 +434,7 @@ export class InvoicesService {
         dto.dueDate ?? null,
         totalCents,
         qboInvoiceNumber,
+        qboSyncToken,
       ],
     );
 
@@ -453,86 +458,141 @@ export class InvoicesService {
       );
     }
 
+    await recordInvoiceActivity(this.pool, { invoiceId, qboInvoiceId: qboInvoiceId ?? undefined,
+      source: "dashboard", outcome: "success", message: qboInvoiceId ? "Created invoice in QuickBooks and the dashboard." : "Created invoice draft." });
     return this.findById(invoiceId);
   }
 
-  async syncFromQuickbooks() {
-    if (!await this.qbo.getConnection()) throw new BadRequestException("Connect QuickBooks before syncing invoices.");
-    const { rows: invoices } = await this.pool.query(
-      `SELECT i.id, i.qbo_invoice_id, i.updated_at::text AS sync_version, i.period_start, i.period_end,
+  async getActivity(id: string, offset = 0): Promise<InvoiceActivityPage> {
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new BadRequestException("Invalid activity offset.");
+    const { rows: invoices } = await this.pool.query("SELECT qbo_invoice_id FROM invoices WHERE id = $1", [id]);
+    if (!invoices[0]) throw new NotFoundException("Invoice not found");
+    const { rows } = await this.pool.query<InvoiceActivity>(
+      `SELECT a.id, a.source, a.outcome, a.message, a.created_at AS "createdAt"
+       FROM invoice_activity a
+       WHERE a.source IN ('webhook', 'manual_sync', 'automatic_sync')
+         AND NOT (a.source = 'automatic_sync' AND a.outcome = 'ignored')
+         AND (a.invoice_id = $1 OR a.qbo_invoice_id = $2
+          OR (a.entity_type = 'payment' AND a.qbo_invoice_id IS NULL AND EXISTS (
+            SELECT 1 FROM invoice_activity linked
+            WHERE linked.entity_type = 'payment' AND linked.entity_id = a.entity_id
+              AND (linked.invoice_id = $1 OR linked.qbo_invoice_id = $2))))
+       ORDER BY a.created_at DESC, a.id DESC LIMIT 51 OFFSET $3`,
+      [id, invoices[0].qbo_invoice_id, offset],
+    );
+    return { items: rows.slice(0, 50), hasMore: rows.length > 50 };
+  }
+
+  /** Opening an invoice refreshes its content from QBO, retaining cached data on failure. */
+  async openInvoice(id: string, retries = 1): Promise<InvoiceWithDetails> {
+    const { rows } = await this.pool.query(
+      `SELECT i.id, i.qbo_invoice_id, i.qbo_sync_token, i.status,
+              i.qbo_invoice_number, i.notes, i.due_date::text AS due_date, i.total_cents,
+              i.updated_at::text AS sync_version, i.period_start, i.period_end,
               p.name AS project_name, p.code AS project_code, c.qbo_customer_id
        FROM invoices i JOIN projects p ON p.id = i.project_id
-       JOIN clients c ON c.id = p.client_id WHERE i.qbo_invoice_id IS NOT NULL
-       ORDER BY i.created_at`,
+       JOIN clients c ON c.id = p.client_id WHERE i.id = $1`, [id],
     );
-    const result = { synced: 0, failed: [] as Array<{ id: string; message: string }> };
-    for (const invoice of invoices) {
+    const invoice = rows[0];
+    if (!invoice) throw new NotFoundException("Invoice not found");
+    let quickbooksSync: NonNullable<InvoiceWithDetails["quickbooksSync"]>;
+    if (!invoice.qbo_invoice_id) {
+      quickbooksSync = { status: "unlinked", message: "This draft is not linked to QuickBooks." };
+    } else {
       try {
         const remote = await this.qbo.getInvoiceForSync(invoice.qbo_invoice_id);
         if (remote.customerRef !== invoice.qbo_customer_id) {
           throw new ConflictException("The QuickBooks customer no longer matches this project's client.");
         }
         const db = await this.pool.connect();
+        let updated = false;
+        let updatedFields: string[] = [];
         try {
           await db.query("BEGIN");
           const { rows: current } = await db.query(
             "SELECT id FROM invoices WHERE id = $1 AND updated_at = $2 FOR UPDATE",
-            [invoice.id, invoice.sync_version],
+            [id, invoice.sync_version],
           );
-          if (!current[0]) throw new ConflictException("This invoice changed during sync. Try syncing again.");
-          const { rows: previous } = await db.query(
-            "SELECT type, description FROM invoice_line_items WHERE invoice_id = $1 ORDER BY sort_order", [invoice.id],
-          );
-          const prefix = `${invoice.project_code ? `[${invoice.project_code}] ` : ""}${invoice.project_name}: `;
-          const suffix = ` (${this.formatInvoicePeriodDate(String(invoice.period_start).slice(0, 10))} - ${this.formatInvoicePeriodDate(String(invoice.period_end).slice(0, 10))})`;
-          const items = remote.lineItems.map((line) => {
-            // Remove only our own export wrapper so the next save does not duplicate it.
-            const description = line.description.startsWith(prefix) && line.description.endsWith(suffix)
-              ? line.description.slice(prefix.length, -suffix.length) : line.description;
-            const original = previous.find((item) => item.description === description);
-            return { ...line, description, type: line.expense ? "expense" : original?.type ?? (line.quantity < 0 || line.unitCents < 0 ? "fee" : "time") };
-          });
-          await db.query(
-            `UPDATE invoices SET qbo_invoice_number = $2, notes = $3, due_date = $4,
-             status = $5, total_cents = $6, updated_at = NOW() WHERE id = $1`,
-            [invoice.id, remote.number, remote.notes, remote.dueDate, remote.status,
-              items.reduce((sum, item) => sum + item.totalCents, 0)],
-          );
-          await db.query("DELETE FROM invoice_line_items WHERE invoice_id = $1", [invoice.id]);
-          for (const [index, item] of items.entries()) {
-            await db.query(
-              `INSERT INTO invoice_line_items (id, invoice_id, type, description, quantity, unit_cents, total_cents, sort_order)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-              [uuid(), invoice.id, item.type, item.description, item.quantity, item.unitCents, item.totalCents, index],
+          if (!current[0]) throw new ConflictException("This invoice changed during the check. Reopen it to check the latest version.");
+          if (invoice.qbo_sync_token !== remote.syncToken || (invoice.status !== "void" && invoice.status !== remote.status)) {
+            const { rows: previous } = await db.query(
+              'SELECT type, description, quantity, unit_cents AS "unitCents", total_cents AS "totalCents" FROM invoice_line_items WHERE invoice_id = $1 ORDER BY sort_order', [id],
             );
+            const prefix = `${invoice.project_code ? `[${invoice.project_code}] ` : ""}${invoice.project_name}: `;
+            const suffix = ` (${this.formatInvoicePeriodDate(String(invoice.period_start).slice(0, 10))} - ${this.formatInvoicePeriodDate(String(invoice.period_end).slice(0, 10))})`;
+            const items = remote.lineItems.map((line) => {
+              const description = line.description.startsWith(prefix) && line.description.endsWith(suffix)
+                ? line.description.slice(prefix.length, -suffix.length) : line.description;
+              const original = previous.find((item) => item.description === description);
+              return { ...line, description, type: line.expense ? "expense" : original?.type ?? (line.quantity < 0 || line.unitCents < 0 ? "fee" : "time") };
+            });
+            updatedFields = invoiceUpdatedFields({
+              number: invoice.qbo_invoice_number, notes: invoice.notes, dueDate: invoice.due_date,
+              status: invoice.status, totalCents: invoice.total_cents, lineItems: previous,
+            }, {
+              number: remote.number, notes: remote.notes, dueDate: remote.dueDate,
+              status: invoice.status === "void" ? "void" : remote.status,
+              totalCents: items.reduce((sum, item) => sum + item.totalCents, 0), lineItems: items,
+            });
+            await db.query(
+              `UPDATE invoices SET qbo_invoice_number = $2, notes = $3, due_date = $4,
+               status = $5, total_cents = $6, qbo_sync_token = $7, updated_at = NOW() WHERE id = $1`,
+              [id, remote.number, remote.notes, remote.dueDate,
+                invoice.status === "void" ? "void" : remote.status,
+                items.reduce((sum, item) => sum + item.totalCents, 0), remote.syncToken],
+            );
+            await db.query("DELETE FROM invoice_line_items WHERE invoice_id = $1", [id]);
+            for (const [index, item] of items.entries()) {
+              await db.query(
+                `INSERT INTO invoice_line_items (id, invoice_id, type, description, quantity, unit_cents, total_cents, sort_order)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+                [uuid(), id, item.type, item.description, item.quantity, item.unitCents, item.totalCents, index],
+              );
+            }
+            updated = true;
+          }
+          if (updatedFields.length) {
+            await recordInvoiceActivity(db, { invoiceId: id, source: "automatic_sync",
+              outcome: "success", message: `Updated fields: ${updatedFields.join(", ")}.` });
           }
           await db.query("COMMIT");
-          result.synced++;
         } catch (error) {
           await db.query("ROLLBACK");
           throw error;
         } finally { db.release(); }
+        quickbooksSync = { status: updated ? "updated" : "current", message: updated
+          ? "Updated from QuickBooks. This invoice is now up to date."
+          : "This invoice is up to date with QuickBooks." };
       } catch (error) {
-        result.failed.push({ id: invoice.id, message: error instanceof Error ? error.message : "Invoice sync failed." });
+        // Another open/save may have finished while QBO was being fetched.
+        if (retries > 0 && error instanceof ConflictException && error.message.startsWith("This invoice changed during the check")) {
+          return this.openInvoice(id, retries - 1);
+        }
+        quickbooksSync = { status: "error", message: `Could not check QuickBooks. Showing the saved copy; editing is disabled until it can be checked. ${activityError(error)}` };
+        await recordInvoiceActivity(this.pool, { invoiceId: id, source: "automatic_sync", outcome: "error", message: quickbooksSync.message });
       }
     }
-    return result;
+    return { ...await this.findById(id), quickbooksSync };
   }
 
-  async getQuickbooksSnapshot(id: string) {
-    const { rows } = await this.pool.query("SELECT qbo_invoice_id FROM invoices WHERE id = $1", [id]);
-    if (!rows[0]) throw new NotFoundException("Invoice not found");
-    if (!rows[0].qbo_invoice_id) throw new BadRequestException("Invoice is not linked to QuickBooks.");
-    return this.qbo.getInvoiceEditSnapshot(rows[0].qbo_invoice_id);
+  async update(id: string, dto: UpdateInvoiceDto): Promise<InvoiceWithDetails> {
+    try { return await this.updateInvoice(id, dto); }
+    catch (error) {
+      await recordInvoiceActivity(this.pool, { invoiceId: id, source: "dashboard", outcome: "error",
+        message: `Invoice save failed. ${activityError(error)}` });
+      throw error;
+    }
   }
 
-  async update(
+  private async updateInvoice(
     id: string,
     dto: UpdateInvoiceDto,
   ): Promise<InvoiceWithDetails> {
     const { rows } = await this.pool.query(
       `SELECT i.project_id, i.period_start, i.period_end, i.status,
-              i.qbo_invoice_id, p.name AS project_name, p.code AS project_code,
+              i.notes, i.due_date::text AS due_date, i.total_cents,
+              i.qbo_invoice_id, i.qbo_sync_token, i.updated_at::text AS sync_version,
+              p.name AS project_name, p.code AS project_code,
               c.qbo_customer_id
        FROM invoices i
        JOIN projects p ON p.id = i.project_id
@@ -577,36 +637,57 @@ export class InvoicesService {
         );
       }
       if (typeof dto.qboSyncToken !== "string" || !dto.qboSyncToken) {
-        throw new ConflictException("Review the current QBO invoice before saving your changes.");
+        throw new ConflictException("Reopen the invoice to check QuickBooks before saving your changes.");
       }
-      await this.qbo.updateInvoice(invoice.qbo_invoice_id, {
-        customerRef: project.qbo_customer_id,
-        expectedSyncToken: dto.qboSyncToken,
-        dueDate: dto.dueDate || undefined,
-        memo: dto.notes || undefined,
-        lineItems: lineItems.map((li) => ({
-          type: li.type,
-          description: this.formatQboLineDescription({
-            projectCode: project.code,
-            projectName: project.name,
-            lineDescription: li.description,
-            periodStart: String(invoice.period_start).slice(0, 10),
-            periodEnd: String(invoice.period_end).slice(0, 10),
-          }),
-          quantity: li.quantity,
-          unitCents: li.unitCents,
-        })),
-      });
+      if (dto.qboSyncToken !== invoice.qbo_sync_token) {
+        throw new ConflictException("This invoice changed since you opened it. Your edits have been kept. Reopen it to load the latest version.");
+      }
     }
 
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      const { rows: locked } = await client.query(
+        "SELECT id FROM invoices WHERE id = $1 AND updated_at = $2 FOR UPDATE", [id, invoice.sync_version],
+      );
+      if (!locked[0]) throw new ConflictException("This invoice changed while saving. Your edits have been kept. Reopen it to load the latest version.");
+      const { rows: previousLines } = await client.query(
+        'SELECT type, description, quantity, unit_cents AS "unitCents", total_cents AS "totalCents" FROM invoice_line_items WHERE invoice_id = $1 ORDER BY sort_order', [id],
+      );
+      const updatedFields = invoiceUpdatedFields({
+        notes: invoice.notes, dueDate: invoice.due_date, totalCents: invoice.total_cents,
+        projectId: invoice.project_id, lineItems: previousLines,
+      }, {
+        notes: dto.notes || null, dueDate: dto.dueDate || null, totalCents,
+        projectId, lineItems: lineItems.map((line) => ({ ...line,
+          description: line.description.trim(), totalCents: Math.round(line.quantity * line.unitCents) })),
+      });
+      let syncToken = invoice.qbo_sync_token ?? null;
+      if (invoice.qbo_invoice_id) {
+        syncToken = await this.qbo.updateInvoice(invoice.qbo_invoice_id, {
+          customerRef: project.qbo_customer_id,
+          expectedSyncToken: invoice.qbo_sync_token,
+          dueDate: dto.dueDate || undefined,
+          memo: dto.notes || undefined,
+          lineItems: lineItems.map((li) => ({
+            type: li.type,
+            description: this.formatQboLineDescription({
+              projectCode: project.code,
+              projectName: project.name,
+              lineDescription: li.description,
+              periodStart: String(invoice.period_start).slice(0, 10),
+              periodEnd: String(invoice.period_end).slice(0, 10),
+            }),
+            quantity: li.quantity,
+            unitCents: li.unitCents,
+          })),
+        });
+      }
       await client.query(
         `UPDATE invoices
-         SET notes = $2, due_date = $3, total_cents = $4, project_id = $5, updated_at = NOW()
+         SET notes = $2, due_date = $3, total_cents = $4, project_id = $5, qbo_sync_token = $6, updated_at = NOW()
          WHERE id = $1`,
-        [id, dto.notes || null, dto.dueDate || null, totalCents, projectId],
+        [id, dto.notes || null, dto.dueDate || null, totalCents, projectId, syncToken],
       );
       await client.query("DELETE FROM invoice_line_items WHERE invoice_id = $1", [
         id,
@@ -629,6 +710,10 @@ export class InvoicesService {
           ],
         );
       }
+      if (updatedFields.length) {
+        await recordInvoiceActivity(client, { invoiceId: id, qboInvoiceId: invoice.qbo_invoice_id ?? undefined,
+          source: "dashboard", outcome: "success", message: `Updated fields: ${updatedFields.join(", ")}.` });
+      }
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -650,8 +735,9 @@ export class InvoicesService {
     if (rows[0].qbo_invoice_id) {
       try {
         await this.qbo.deleteInvoice(rows[0].qbo_invoice_id);
-      } catch {
-        // Already voided in QBO — continue
+      } catch (error) {
+        await recordInvoiceActivity(this.pool, { invoiceId: id, source: "dashboard", outcome: "error",
+          message: `Could not void the linked invoice in QuickBooks. ${activityError(error)}` });
       }
     }
 
@@ -659,5 +745,7 @@ export class InvoicesService {
       "UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1",
       [id],
     );
+    await recordInvoiceActivity(this.pool, { invoiceId: id, source: "dashboard", outcome: "success",
+      message: "Marked invoice void in the dashboard." });
   }
 }
