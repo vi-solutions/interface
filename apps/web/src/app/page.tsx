@@ -42,7 +42,8 @@ export default function Home() {
   const [milestones, setMilestones] = useState<UpcomingMilestone[]>([]);
   const [milestonesLoading, setMilestonesLoading] = useState(true);
   const [milestonesError, setMilestonesError] = useState<string | null>(null);
-  const [showAllMilestones, setShowAllMilestones] = useState(false);
+  const [visibleMilestoneCount, setVisibleMilestoneCount] = useState(5);
+  const [visibleTaskCount, setVisibleTaskCount] = useState(5);
 
   useEffect(() => {
     if (!authenticated || !user || mobile === null) return;
@@ -70,9 +71,7 @@ export default function Home() {
   if (!authenticated || mobile === null) return null;
 
   const today = todayDateInputValue();
-  const visibleMilestones = showAllMilestones
-    ? milestones
-    : milestones.slice(0, 10);
+  const visibleMilestones = milestones.slice(0, visibleMilestoneCount);
 
   const projectById = Object.fromEntries(
     (data?.projects ?? []).map((p) => [p.id, p]),
@@ -200,17 +199,25 @@ export default function Home() {
                     </tbody>
                   </table>
                 </div>
-                {milestones.length > 10 && (
-                  <div className="border-t border-gray-200 dark:border-gray-700 px-4 py-3">
+                {(milestones.length > visibleMilestoneCount || visibleMilestoneCount > 5) && (
+                  <div className="flex gap-4 border-t border-gray-200 dark:border-gray-700 px-4 py-3">
+                    {milestones.length > visibleMilestoneCount && (
                     <button
                       type="button"
-                      onClick={() => setShowAllMilestones((value) => !value)}
+                      onClick={() => setVisibleMilestoneCount((count) => count + 10)}
+                      aria-label="View more milestones"
                       className="text-sm font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
                     >
-                      {showAllMilestones
-                        ? "Show fewer"
-                        : `Show all ${milestones.length} milestones`}
+                      View more
                     </button>
+                    )}
+                    {visibleMilestoneCount > 5 && (
+                      <button type="button" onClick={() => setVisibleMilestoneCount(5)}
+                        aria-label="View less milestones"
+                        className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400">
+                        View less
+                      </button>
+                    )}
                   </div>
                 )}
               </>
@@ -227,7 +234,7 @@ export default function Home() {
               Project Tasks Nearing Budget
             </h2>
             <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
-              {nearingCapTasks.map((t, i) => {
+              {nearingCapTasks.slice(0, visibleTaskCount).map((t, i) => {
                 const over = t.pct > 1;
                 const project = projectById[t.projectId];
                 return (
@@ -265,6 +272,24 @@ export default function Home() {
                   </div>
                 );
               })}
+              {(nearingCapTasks.length > visibleTaskCount || visibleTaskCount > 5) && (
+                <div className="flex gap-4 border-t border-gray-200 px-4 py-3 dark:border-gray-700">
+                  {nearingCapTasks.length > visibleTaskCount && (
+                  <button type="button" onClick={() => setVisibleTaskCount((count) => count + 10)}
+                    className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                    aria-label="View more project tasks">
+                    View more
+                  </button>
+                  )}
+                  {visibleTaskCount > 5 && (
+                    <button type="button" onClick={() => setVisibleTaskCount(5)}
+                      className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                      aria-label="View less project tasks">
+                      View less
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

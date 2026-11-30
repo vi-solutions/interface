@@ -17,6 +17,7 @@ export function DashboardProjectBudgets() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(5);
 
   useEffect(() => {
     if (!authenticated || !user || user.role === "contractor") return;
@@ -49,7 +50,7 @@ export function DashboardProjectBudgets() {
                 </tr>
               </thead>
               <tbody>
-                {projects.map((project) => (
+                {projects.slice(0, visibleCount).map((project) => (
                   <tr key={project.id} className="linked-row border-b border-gray-100 last:border-0 dark:border-gray-700/50">
                     <td className="px-4 py-3">
                       <Link href={`/projects/${project.id}?tab=overview#project-budgets-heading`} className="row-link font-medium hover:text-emerald-600 dark:hover:text-emerald-400">{project.name}{project.code ? ` - #${project.code}` : ""}</Link>
@@ -72,6 +73,24 @@ export function DashboardProjectBudgets() {
                 ))}
               </tbody>
             </table>
+            {(projects.length > visibleCount || visibleCount > 5) && (
+              <div className="flex gap-4 border-t border-gray-200 px-4 py-3 dark:border-gray-700">
+                {projects.length > visibleCount && (
+                <button type="button" onClick={() => setVisibleCount((count) => count + 10)}
+                  className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                  aria-label="View more project budgets">
+                  View more
+                </button>
+                )}
+                {visibleCount > 5 && (
+                  <button type="button" onClick={() => setVisibleCount(5)}
+                    className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+                    aria-label="View less project budgets">
+                    View less
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Card>
