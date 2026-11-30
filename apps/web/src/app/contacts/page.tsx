@@ -93,6 +93,7 @@ export default function ContactsPage() {
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm("Delete this contact? This cannot be undone.")) return;
     try {
       await api(`/contacts/${id}`, { method: "DELETE" });
       addToast("Contact deleted");
@@ -181,7 +182,7 @@ export default function ContactsPage() {
               <Input id="phone" name="phone" type="tel" />
             </FormField>
             <div className="sm:col-span-2 flex gap-3 pt-1">
-              <Button type="submit" disabled={saving}>
+              <Button variant="secondary" type="submit" disabled={saving}>
                 {saving ? "Saving…" : "Add Contact"}
               </Button>
               <Button
@@ -316,12 +317,11 @@ export default function ContactsPage() {
                       </td>
                       <td className="px-4 py-2 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          <button
+                          <Button variant="secondary"
                             onClick={() => saveEdit(c.id)}
-                            className="text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300 text-sm font-medium transition-colors"
                           >
                             Save
-                          </button>
+                          </Button>
                           <button
                             onClick={() => setEditingId(null)}
                             className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 text-sm transition-colors"
@@ -369,10 +369,10 @@ export default function ContactsPage() {
                       <td className="px-4 py-2.5 text-right">
                         {currentUser?.isAdmin && (
                           <div className="flex items-center justify-end gap-2">
-                            <button
+                            <button aria-label={`Edit contact: ${c.name}`}
                               onClick={() => startEdit(c)}
                               className="text-gray-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
-                              title="Edit"
+                              title={`Edit contact: ${c.name}`}
                             >
                               <svg
                                 xmlns="http://www.w3.org/2000/svg"
@@ -383,10 +383,10 @@ export default function ContactsPage() {
                                 <path d="M13.488 2.513a1.75 1.75 0 0 0-2.475 0L3.22 10.303a1 1 0 0 0-.258.46l-.67 2.68a.75.75 0 0 0 .915.915l2.68-.67a1 1 0 0 0 .46-.258l7.79-7.793a1.75 1.75 0 0 0 0-2.475l-.649-.649Z" />
                               </svg>
                             </button>
-                            <button
+                            <button title={`Delete contact: ${c.name}`}
                               onClick={() => handleDelete(c.id)}
                               className="text-gray-400 hover:text-red-500 transition-colors"
-                              aria-label="Delete contact"
+                              aria-label={`Delete contact: ${c.name}`}
                             >
                               <svg
                                 xmlns="http://www.w3.org/2000/svg"

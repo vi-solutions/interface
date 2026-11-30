@@ -210,7 +210,7 @@ export default function NewProjectPage() {
           </FormField>
 
           <div className="flex gap-3 pt-2">
-            <Button type="submit" disabled={saving}>
+            <Button variant="secondary" type="submit" disabled={saving}>
               {saving ? "Creating…" : "Create Project"}
             </Button>
             <Button

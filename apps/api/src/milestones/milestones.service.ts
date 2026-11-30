@@ -72,16 +72,31 @@ export class MilestonesService {
     if (dto.completed !== undefined && typeof dto.completed !== "boolean") {
       throw new BadRequestException("Milestone completion must be true or false.");
     }
+    if (dto.completedAt !== undefined && (
+      typeof dto.completedAt !== "string" ||
+      !Number.isFinite(Date.parse(dto.completedAt)) ||
+      new Date(dto.completedAt).toISOString() !== dto.completedAt
+    )) {
+      throw new BadRequestException("Enter a valid milestone completion date.");
+    }
+    if (dto.completedAt !== undefined && dto.completed === false) {
+      throw new BadRequestException("A reopened milestone cannot have a completion date.");
+    }
     const existing = await this.findById(id);
+    if (dto.completedAt !== undefined && !existing.completedAt && dto.completed !== true) {
+      throw new BadRequestException("Complete the milestone before setting its completion date.");
+    }
     const { rows } = await this.pool.query(
       `UPDATE milestones SET name = $2, date = $3,
                  completed_at = CASE
+                   WHEN $6::timestamptz IS NOT NULL THEN $6::timestamptz
                    WHEN $4::boolean IS NULL THEN completed_at
                    WHEN $4 THEN COALESCE(completed_at, NOW())
                    ELSE NULL
                  END,
                  updated_at = NOW()
        WHERE id = $1
+         AND ($6::timestamptz IS NULL OR completed_at IS NOT NULL OR $4::boolean IS TRUE)
          AND (
            $4::boolean IS DISTINCT FROM TRUE
            OR completed_at IS NOT NULL
@@ -110,6 +125,7 @@ export class MilestonesService {
         dto.date !== undefined ? dto.date : existing.date,
         dto.completed ?? null,
         existing.projectId,
+        dto.completedAt ?? null,
       ],
     );
     if (!rows[0]) {

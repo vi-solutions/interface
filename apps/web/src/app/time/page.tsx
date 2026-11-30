@@ -1,5 +1,8 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { PencilIcon } from "@/components/pencil-icon";
+
 import { Suspense, useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import type {
@@ -374,13 +377,13 @@ function TimePageContent() {
           </div>
 
           <div className="mt-4">
-            <button
+            <Button variant="secondary"
               type="submit"
               disabled={saving}
-              className="rounded-lg bg-emerald-600 px-5 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+
             >
               {saving ? "Saving…" : "Log Entry"}
-            </button>
+            </Button>
           </div>
         </form>
 
@@ -583,13 +586,13 @@ function TimePageContent() {
                               />
                               Billable
                             </label>
-                            <button
+                            <Button variant="secondary"
                               onClick={handleEditSave}
                               disabled={saving}
-                              className="min-h-10 min-w-0 rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                              className="min-h-10 min-w-0"
                             >
                               {saving ? "Saving…" : "Save"}
-                            </button>
+                            </Button>
                             <button
                               onClick={() => {
                                 setEditingId(null);
@@ -605,15 +608,11 @@ function TimePageContent() {
                         <div
                           key={entry.id}
                           id={`time-entry-${entry.id}`}
-                          className="linked-row flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-sm sm:flex-nowrap sm:gap-4 sm:px-4"
+                          className="hover-action-row flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-3 text-sm sm:flex-nowrap sm:gap-4 sm:px-4"
                         >
                           <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                             <div className="flex items-center gap-2">
-                              {(currentUser?.isAdmin || entry.userId === currentUser?.id) && !entry.locked ? (
-                                <button type="button" onClick={() => startEdit(entry)} className="row-link truncate text-left font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label={`Open time entry for ${entry.project.name} on ${formatDateString(entry.date)}`}>
-                                  {entry.project.name}
-                                </button>
-                              ) : <span className="truncate font-medium">{entry.project.name}</span>}
+                              <span className="truncate font-medium">{entry.project.name}</span>
                               {entry.billable ? (
                                 <span className="inline-block h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
                               ) : (
@@ -637,9 +636,18 @@ function TimePageContent() {
                           <span className="ml-auto font-medium tabular-nums whitespace-nowrap sm:ml-0">
                             {Number(entry.hours).toFixed(2)}h
                           </span>
-                          <button
+                          {(currentUser?.isAdmin || entry.userId === currentUser?.id) && !entry.locked && (
+                            <button
+                              type="button"
+                              onClick={() => startEdit(entry)}
+                              aria-label={`Edit time entry for ${entry.project.name} on ${formatDateString(entry.date)}`}
+                              title={`Edit time entry for ${entry.project.name} on ${formatDateString(entry.date)}`}
+                              className="hover-row-action shrink-0 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                            ><PencilIcon /></button>
+                          )}
+                          <button title="Delete entry"
                             onClick={() => handleDelete(entry.id)}
-                            className="text-gray-400 hover:text-red-500 transition-colors shrink-0"
+                            className="hover-row-action text-gray-400 hover:text-red-500 transition-colors shrink-0"
                             aria-label="Delete entry"
                           >
                             <svg

@@ -1,5 +1,7 @@
 "use client";
 
+import { PencilIcon } from "@/components/pencil-icon";
+
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
@@ -95,11 +97,11 @@ export default function ClientRateSheetPage() {
               <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">{client?.name}{dirty ? " · Unsaved changes" : ""}</p>
             </div>
             {user?.isAdmin && sheet && <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" disabled={saving} onClick={() => {
+              <Button title={editing ? "Preview rates" : "Edit rates"} variant="secondary" aria-label={editing ? "Preview rates" : "Edit rates"} disabled={saving} onClick={() => {
                 if (editing && !(document.getElementById("client-rate-sheet-form") as HTMLFormElement | null)?.reportValidity()) return;
                 setEditing((value) => !value);
-              }}>{editing ? "Preview" : "Edit Rates"}</Button>
-              <Button type="submit" form="client-rate-sheet-form" disabled={saving || !dirty}>{saving ? "Saving…" : "Save Rates"}</Button>
+              }}>{editing ? "Preview" : <PencilIcon />}</Button>
+              <Button variant="secondary" type="submit" form="client-rate-sheet-form" disabled={saving || !dirty}>{saving ? "Saving…" : "Save Rates"}</Button>
               <Button variant="secondary" disabled={saving || dirty} onClick={() => window.print()}>Print / PDF</Button>
             </div>}
           </div>

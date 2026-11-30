@@ -72,6 +72,15 @@ export class ProjectsController {
     return { data: await this.projectsService.findById(id) };
   }
 
+  @Get(":id/budget-summary")
+  async findProjectBudget(
+    @Param("id") id: string,
+    @Req() req: Request & { user: { sub: string; isAdmin: boolean } },
+  ): Promise<ApiResponse<ProjectBudgetSummary | null>> {
+    const data = await this.projectsService.findBudgetSummaries(req.user.isAdmin ? null : req.user.sub, true, id);
+    return { data: data[0] ?? null };
+  }
+
   @Post()
   async create(@Body() dto: CreateProjectDto): Promise<ApiResponse<Project>> {
     return { data: await this.projectsService.create(dto) };

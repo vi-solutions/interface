@@ -1,4 +1,4 @@
-import { Injectable, Inject, NotFoundException } from "@nestjs/common";
+import { Injectable, Inject, NotFoundException, BadRequestException } from "@nestjs/common";
 import { Pool } from "pg";
 import { v4 as uuid } from "uuid";
 import { DATABASE_POOL } from "../db/database.module";
@@ -16,7 +16,7 @@ export class ProjectExpensesService {
    * Returns all project_expenses rows for a project, joined with
    * the parent global expense (if linked) to fill in name/type/description.
    */
-  async findByProject(projectId: string): Promise<ProjectExpense[]> {
+  async findByProject(projectId: string, includeArchived = false): Promise<ProjectExpense[]> {
     // Auto-create project records for global expenses that don't have one yet
     await this.pool.query(
       `INSERT INTO project_expenses (id, project_id, expense_id, rate_cents)
@@ -37,13 +37,15 @@ export class ProjectExpensesService {
               COALESCE(pe.description, e.description) AS description,
               COALESCE(pe.type, e.type) AS type,
               COALESCE(pe.rate_cents, e.rate_cents) AS "rateCents",
+              COALESCE(pe.archived_at, e.archived_at) AS "archivedAt",
               pe.created_at AS "createdAt", pe.updated_at AS "updatedAt"
        FROM project_expenses pe
        LEFT JOIN expenses e ON e.id = pe.expense_id
        WHERE pe.project_id = $1
-         AND (pe.expense_id IS NULL OR e.archived_at IS NULL)
+         AND ($2::boolean OR (pe.archived_at IS NULL
+           AND (pe.expense_id IS NULL OR e.archived_at IS NULL)))
        ORDER BY COALESCE(pe.name, e.name)`,
-      [projectId],
+      [projectId, includeArchived],
     );
     return rows;
   }
@@ -55,6 +57,7 @@ export class ProjectExpensesService {
               COALESCE(pe.description, e.description) AS description,
               COALESCE(pe.type, e.type) AS type,
               pe.rate_cents AS "rateCents",
+              COALESCE(pe.archived_at, e.archived_at) AS "archivedAt",
               pe.created_at AS "createdAt", pe.updated_at AS "updatedAt"
        FROM project_expenses pe
        LEFT JOIN expenses e ON e.id = pe.expense_id
@@ -76,6 +79,7 @@ export class ProjectExpensesService {
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING id, project_id AS "projectId", expense_id AS "expenseId",
                  name, description, type, rate_cents AS "rateCents",
+                 archived_at AS "archivedAt",
                  created_at AS "createdAt", updated_at AS "updatedAt"`,
       [
         id,
@@ -95,12 +99,16 @@ export class ProjectExpensesService {
     dto: UpdateProjectExpenseDto,
   ): Promise<ProjectExpense> {
     const existing = await this.findById(id);
+    if (existing.archivedAt) {
+      throw new BadRequestException("Archived project expense types cannot be edited.");
+    }
     const { rows } = await this.pool.query(
       `UPDATE project_expenses SET name = $2, description = $3, type = $4,
               rate_cents = $5, updated_at = NOW()
        WHERE id = $1
        RETURNING id, project_id AS "projectId", expense_id AS "expenseId",
                  name, description, type, rate_cents AS "rateCents",
+                 archived_at AS "archivedAt",
                  created_at AS "createdAt", updated_at AS "updatedAt"`,
       [
         id,
@@ -115,7 +123,14 @@ export class ProjectExpensesService {
 
   async remove(id: string): Promise<void> {
     const result = await this.pool.query(
-      "DELETE FROM project_expenses WHERE id = $1",
+      `UPDATE project_expenses pe
+       SET archived_at = COALESCE(pe.archived_at, NOW()), updated_at = NOW(),
+           name = COALESCE(pe.name, e.name),
+           description = COALESCE(pe.description, e.description),
+           type = COALESCE(pe.type, e.type)
+       FROM (SELECT pe2.id, e2.name, e2.description, e2.type
+             FROM project_expenses pe2 LEFT JOIN expenses e2 ON e2.id = pe2.expense_id) e
+       WHERE pe.id = $1 AND e.id = pe.id`,
       [id],
     );
     if (result.rowCount === 0)

@@ -496,13 +496,13 @@ function InvoicePreviewStep({
             <option value="expense">Expenses</option>
             <option value="all">All items</option>
           </select>
-          <button
+          <Button variant="secondary"
             type="button"
             onClick={addFee}
-            className="rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-2.5 py-1 font-medium transition-colors"
+
           >
             Add
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -547,7 +547,7 @@ function InvoicePreviewStep({
       {error && <ErrorAlert message={error} className="mb-4" />}
 
       <div className="flex gap-2">
-        <Button
+        <Button variant="secondary"
           onClick={handleSubmit}
           disabled={submitting || lineItems.length === 0}
         >

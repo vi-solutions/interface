@@ -164,7 +164,7 @@ export default function ProfilePage() {
               </p>
             )}
 
-            <Button type="submit" disabled={saving} className="w-full">
+            <Button variant="secondary" type="submit" disabled={saving} className="w-full">
               {saving ? "Saving…" : "Change Password"}
             </Button>
           </form>

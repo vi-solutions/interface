@@ -1,5 +1,9 @@
 "use client";
 
+
+
+import { TrashIcon } from "@/components/trash-icon";
+import { PencilIcon } from "@/components/pencil-icon";
 import { useEffect, useState } from "react";
 import type {
   ApiListResponse,
@@ -338,7 +342,7 @@ export function TodoList() {
                 </FormField>
               </div>
               <div className="sm:col-span-2 flex gap-2">
-                <Button type="submit">
+                <Button variant="secondary" type="submit">
                   {saving
                     ? "Saving…"
                     : editing
@@ -475,21 +479,17 @@ export function TodoList() {
                   </Button>
                   {user.isAdmin && (
                     <>
-                      <Button
+                      <Button title={`Edit task: ${todo.title}`} aria-label={`Edit task: ${todo.title}`}
                         variant="ghost"
                         onClick={() => openForm(todo)}
                         disabled={saving || Boolean(busyId)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
+                      ><PencilIcon /></Button>
+                      <Button title={`Delete task: ${todo.title}`} aria-label={`Delete task: ${todo.title}`}
                         variant="ghost"
                         onClick={() => deleteTask(todo)}
                         disabled={saving || Boolean(busyId)}
                         className="text-red-600 dark:text-red-400"
-                      >
-                        Delete
-                      </Button>
+                      ><TrashIcon /></Button>
                     </>
                   )}
                 </div>

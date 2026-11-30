@@ -1,5 +1,7 @@
 "use client";
 
+
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { useRequireAuth } from "@/lib/use-require-auth";
@@ -128,7 +130,7 @@ export default function MobileProfilePage() {
               {user.email}
             </p>
           </div>
-          <span className="ml-auto rounded-full bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-xs font-medium px-2.5 py-0.5">
+          <span className="ml-auto rounded-full capitalize bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 text-xs font-medium px-2.5 py-0.5">
             {user.isAdmin ? "Admin" : "Member"}
           </span>
         </div>
@@ -244,13 +246,13 @@ export default function MobileProfilePage() {
               {passwordError}
             </p>
           )}
-          <button
+          <Button variant="secondary"
             type="submit"
             disabled={saving}
-            className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
+            className="w-full"
           >
             {saving ? "Saving…" : "Change Password"}
-          </button>
+          </Button>
         </form>
       </div>
 

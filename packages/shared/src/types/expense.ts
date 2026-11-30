@@ -28,6 +28,7 @@ export interface ProjectExpense {
   description: string | null;
   type: ExpenseType;
   rateCents: number;
+  archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }

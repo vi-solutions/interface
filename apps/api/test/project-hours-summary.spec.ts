@@ -19,3 +19,23 @@ describe("dashboard combined budget access", () => {
     expect(findBudgetSummaries).toHaveBeenCalledWith(isAdmin ? null : "person", isAdmin);
   });
 });
+
+describe("project remaining budget access", () => {
+  it.each([true, false])("returns project-wide hours and financial totals (admin=%s)", async (isAdmin) => {
+    const summary = { id: "project-1", budgetHours: 100, usedHours: 110, remainingHours: -10,
+      budgetCents: 100000, budgetUsedCents: 110000, remainingCents: -10000 };
+    const findBudgetSummaries = jest.fn().mockResolvedValue([summary]);
+    const controller = new ProjectsController({ findBudgetSummaries } as never);
+    await expect(controller.findProjectBudget("project-1", { user: { sub: "employee-1", isAdmin } } as never))
+      .resolves.toEqual({ data: summary });
+    expect(findBudgetSummaries).toHaveBeenCalledWith(isAdmin ? null : "employee-1", true, "project-1");
+  });
+
+  it("returns no budget for a project outside the employee's scope", async () => {
+    const findBudgetSummaries = jest.fn().mockResolvedValue([]);
+    const controller = new ProjectsController({ findBudgetSummaries } as never);
+    await expect(controller.findProjectBudget("other-project", { user: { sub: "employee-1", isAdmin: false } } as never))
+      .resolves.toEqual({ data: null });
+    expect(findBudgetSummaries).toHaveBeenCalledWith("employee-1", true, "other-project");
+  });
+});

@@ -1,5 +1,11 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+
+import { TrashIcon } from "@/components/trash-icon";
+
+
+import { PencilIcon } from "@/components/pencil-icon";
 import { useEffect, useState, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -128,6 +134,7 @@ export default function ClientDetailPage() {
   }
 
   async function handleDeleteContact(contactId: string) {
+    if (!window.confirm("Delete this contact? This cannot be undone.")) return;
     try {
       await api(`/contacts/${contactId}`, { method: "DELETE" });
       addToast("Contact removed");
@@ -227,6 +234,7 @@ export default function ClientDetailPage() {
   }
 
   async function handleQboUnlink() {
+    if (!window.confirm("Unlink this client from QuickBooks?")) return;
     try {
       const res = await api<ApiResponse<Client>>(
         `/quickbooks/clients/${id}/link`,
@@ -275,12 +283,10 @@ export default function ClientDetailPage() {
                   >
                     Rates
                   </Link>
-                  <Link
+                  <Link title={`Edit client: ${client.name}`} aria-label={`Edit client: ${client.name}`}
                     href={`/clients/${id}/edit`}
                     className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                  >
-                    Edit
-                  </Link>
+                  ><PencilIcon /></Link>
                   <button
                     type="button"
                     onClick={
@@ -299,13 +305,15 @@ export default function ClientDetailPage() {
                         ? "Restore"
                         : "Archive"}
                   </button>
-                  <button
+                  <button title={`Delete client: ${client.name}`}
                     type="button"
                     onClick={handleDeleteClient}
+                    aria-label={`Delete client: ${client.name}`}
+                    aria-busy={deleting}
                     disabled={deleting || archiving}
                     className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors disabled:opacity-50"
                   >
-                    {deleting ? "Deleting…" : "Delete Client"}
+                    <TrashIcon />
                   </button>
                 </div>
               )}
@@ -462,13 +470,13 @@ export default function ClientDetailPage() {
                     </div>
                   </div>
                   <div className="mt-3 flex justify-end">
-                    <button
+                    <Button variant="secondary"
                       type="submit"
                       disabled={savingContact}
-                      className="rounded-lg bg-emerald-600 px-4 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+
                     >
                       {savingContact ? "Saving…" : "Add Contact"}
-                    </button>
+                    </Button>
                   </div>
                 </form>
               )}
@@ -544,12 +552,12 @@ export default function ClientDetailPage() {
                                 />
                               </td>
                               <td className="px-4 py-2 text-right">
-                                <button
+                                <Button variant="secondary"
                                   onClick={() => handleSaveEdit(c.id)}
-                                  className="text-emerald-600 hover:text-emerald-700 text-xs font-medium mr-2"
+                                  className="mr-2"
                                 >
                                   Save
-                                </button>
+                                </Button>
                                 <button
                                   onClick={() => setEditingContactId(null)}
                                   className="text-gray-400 hover:text-gray-600 text-xs"
@@ -584,10 +592,10 @@ export default function ClientDetailPage() {
                               <td className="px-4 py-2.5 text-right">
                                 {currentUser?.isAdmin && (
                                   <>
-                                    <button
+                                    <button title={`Edit contact: ${c.name}`}
                                       onClick={() => startEditing(c)}
                                       className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 mr-2"
-                                      aria-label="Edit contact"
+                                      aria-label={`Edit contact: ${c.name}`}
                                     >
                                       <svg
                                         xmlns="http://www.w3.org/2000/svg"
@@ -599,10 +607,10 @@ export default function ClientDetailPage() {
                                         <path d="M3.5 5.75c0-.69.56-1.25 1.25-1.25h5.5a.75.75 0 0 0 0-1.5h-5.5A2.75 2.75 0 0 0 2 5.75v8.5A2.75 2.75 0 0 0 4.75 17h8.5A2.75 2.75 0 0 0 16 14.25v-5.5a.75.75 0 0 0-1.5 0v5.5c0 .69-.56 1.25-1.25 1.25h-8.5c-.69 0-1.25-.56-1.25-1.25v-8.5Z" />
                                       </svg>
                                     </button>
-                                    <button
+                                    <button title={`Delete contact: ${c.name}`}
                                       onClick={() => handleDeleteContact(c.id)}
                                       className="text-gray-400 hover:text-red-500 transition-colors"
-                                      aria-label="Delete contact"
+                                      aria-label={`Delete contact: ${c.name}`}
                                     >
                                       <svg
                                         xmlns="http://www.w3.org/2000/svg"
@@ -642,7 +650,7 @@ export default function ClientDetailPage() {
                     >
                       <div className="flex items-center justify-between">
                         <h3 className="font-medium">{project.name}</h3>
-                        <span className="rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-xs font-medium px-3 py-1">
+                        <span className="rounded-full capitalize bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-xs font-medium px-3 py-1">
                           {project.status}
                         </span>
                       </div>

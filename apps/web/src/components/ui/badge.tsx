@@ -43,7 +43,7 @@ export function Badge({ children, color }: BadgeProps) {
   const resolved = color ?? statusColorMap[children.toLowerCase()] ?? "gray";
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${colors[resolved]}`}
+      className={`inline-flex items-center rounded-full capitalize px-2.5 py-0.5 text-xs font-medium ${colors[resolved]}`}
     >
       {children}
     </span>

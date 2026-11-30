@@ -225,7 +225,7 @@ export default function EditUserPage() {
             </div>
 
             <div className="flex gap-3 pt-2">
-              <Button type="submit" disabled={saving}>
+              <Button variant="secondary" type="submit" disabled={saving}>
                 {saving ? "Saving…" : "Save Changes"}
               </Button>
               <Button

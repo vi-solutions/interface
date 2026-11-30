@@ -1,5 +1,7 @@
 "use client";
 
+
+import { PencilIcon } from "@/components/pencil-icon";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type {
@@ -106,6 +108,7 @@ export default function ExpensesPage() {
   }
 
   async function handleArchive(id: string) {
+    if (!window.confirm("Archive this expense type?")) return;
     try {
       await api(`/expenses/${id}`, { method: "DELETE" });
       addToast("Expense archived");
@@ -205,7 +208,7 @@ export default function ExpensesPage() {
               </div>
 
               <div className="flex gap-3 pt-2">
-                <Button type="submit" disabled={saving}>
+                <Button variant="secondary" type="submit" disabled={saving}>
                   {saving
                     ? "Saving…"
                     : editingId
@@ -255,12 +258,10 @@ export default function ExpensesPage() {
                       {TYPE_LABELS[expense.type]}
                     </p>
                   </div>
-                  <button
+                  <button title={`Edit expense: ${expense.name}`} aria-label={`Edit expense: ${expense.name}`}
                     onClick={() => startEdit(expense)}
-                    className="text-sm text-gray-500 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
-                  >
-                    Edit
-                  </button>
+                    className="text-sm transition-colors text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
+                  ><PencilIcon /></button>
                   <button
                     onClick={() => handleArchive(expense.id)}
                     className="text-sm text-gray-400 hover:text-red-500 transition-colors"

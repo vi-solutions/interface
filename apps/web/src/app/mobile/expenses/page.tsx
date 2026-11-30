@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+
 import { useEffect, useState, useCallback, useRef } from "react";
 import { api, apiUpload } from "@/lib/api";
 import {
@@ -271,6 +273,7 @@ export default function MobileExpensesPage() {
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm("Delete this logged expense? This cannot be undone.")) return;
     try {
       await api(`/user-expenses/${id}`, { method: "DELETE" });
       addToast("Expense deleted");
@@ -470,17 +473,17 @@ export default function MobileExpensesPage() {
                 </label>
               </div>
 
-              <button
+              <Button variant="secondary"
                 type="submit"
                 disabled={saving || receiptUploading}
-                className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
+                className="w-full"
               >
                 {saving
                   ? "Saving…"
                   : receiptUploading
                     ? "Uploading receipt…"
                     : "Add Expense"}
-              </button>
+              </Button>
             </>
           )}
         </form>
@@ -652,20 +655,20 @@ export default function MobileExpensesPage() {
                     </div>
 
                     <div className="flex gap-2 pt-1">
-                      <button
+                      <Button variant="secondary"
                         onClick={() => handleSaveEdit(exp)}
                         disabled={editSaving}
-                        className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
+                        className="flex-1"
                       >
                         {editSaving ? "Saving…" : "Save"}
-                      </button>
+                      </Button>
                       <button
                         onClick={cancelEdit}
                         className="flex-1 rounded-xl border border-gray-300 dark:border-gray-600 py-2.5 text-sm font-semibold text-gray-700 dark:text-gray-300 active:bg-gray-100 dark:active:bg-gray-700"
                       >
                         Cancel
                       </button>
-                      <button
+                      <button title="Delete expense"
                         onClick={() => {
                           cancelEdit();
                           handleDelete(exp.id);

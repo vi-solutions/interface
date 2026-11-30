@@ -1,5 +1,9 @@
 "use client";
 
+
+
+import { TrashIcon } from "@/components/trash-icon";
+import { PencilIcon } from "@/components/pencil-icon";
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -211,7 +215,7 @@ export default function UsersPage() {
               </div>
             </div>
             <div className="mt-4 flex gap-3">
-              <Button type="submit" disabled={saving}>
+              <Button variant="secondary" type="submit" disabled={saving}>
                 {saving ? "Creating…" : "Create Team Member"}
               </Button>
               <Button
@@ -288,7 +292,7 @@ export default function UsersPage() {
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                        className={`inline-flex rounded-full capitalize px-2.5 py-0.5 text-xs font-medium ${
                           u.active
                             ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200"
                             : "bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400"
@@ -308,19 +312,15 @@ export default function UsersPage() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2">
-                        <button
+                        <button title={`Edit team member: ${u.name}`} aria-label={`Edit team member: ${u.name}`}
                           onClick={() => router.push(`/team/${u.id}`)}
                           className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                        >
-                          Edit
-                        </button>
+                        ><PencilIcon /></button>
                         {!isSelf && (
-                          <button
+                          <button title={`Delete team member: ${u.name}`} aria-label={`Delete team member: ${u.name}`}
                             onClick={() => handleDelete(u.id, u.name)}
                             className="rounded-lg border border-red-200 dark:border-red-800 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:border-red-400 dark:hover:border-red-600 transition-colors"
-                          >
-                            Delete
-                          </button>
+                          ><TrashIcon /></button>
                         )}
                       </div>
                     </td>

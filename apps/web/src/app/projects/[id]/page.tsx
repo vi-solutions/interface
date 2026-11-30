@@ -1,5 +1,13 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+
+import { MoveIcon } from "@/components/move-icon";
+
+
+
+import { TrashIcon } from "@/components/trash-icon";
+import { PencilIcon } from "@/components/pencil-icon";
 import { Suspense, Fragment, useEffect, useState, useCallback } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -7,6 +15,7 @@ import type {
   ApiResponse,
   ApiListResponse,
   ProjectWithClient,
+  ProjectBudgetSummary,
   TimeEntryWithUser,
   CreateTimeEntryDto,
   UpdateTimeEntryDto,
@@ -38,6 +47,8 @@ import { useToast } from "@/lib/toast-context";
 import { AppShell } from "@/components/app-shell";
 import { ProjectTabs, PROJECT_TABS, type ProjectTab } from "@/components/project-tabs";
 import { MilestoneStatus } from "@/components/milestone-status";
+import { MilestoneEditor } from "@/components/milestone-editor";
+import { ProjectRecordsManager } from "@/components/project-records-manager";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3002";
 
@@ -79,8 +90,8 @@ function ProjectDetailContent() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const requestedTab = searchParams.get("tab");
-  const activeTab: ProjectTab = PROJECT_TABS.find((tab) => tab.id === requestedTab)?.id ?? "overview";
+  const requestedTab = searchParams.get("tab") === "documents-notes" ? "documents" : searchParams.get("tab");
+  const activeTab: ProjectTab = PROJECT_TABS.find((tab) => tab.id === requestedTab && (!["configuration", "invoices"].includes(tab.id) || currentUser?.isAdmin))?.id ?? "overview";
 
   function selectTab(tab: ProjectTab) {
     const url = new URL(window.location.href);
@@ -90,15 +101,16 @@ function ProjectDetailContent() {
   }
 
   useEffect(() => {
-    const legacyTabs: Record<string, ProjectTab> = { milestones: "work", "project-tasks": "work", documents: "documents-notes", notes: "documents-notes", invoices: "invoices", expenses: "time-expenses", time: "time-expenses" };
+    const legacyTabs: Record<string, ProjectTab> = { milestones: "work", "project-tasks": "work", documents: "documents", notes: "overview", invoices: "invoices", expenses: "time-expenses", time: "time-expenses" };
     const hash = window.location.hash.slice(1);
     const legacyTab = legacyTabs[hash];
-    if (!legacyTab || searchParams.has("tab")) return;
+    if (!legacyTab || (searchParams.has("tab") && hash !== "notes") || searchParams.get("tab") === legacyTab) return;
     const url = new URL(window.location.href);
     url.searchParams.set("tab", legacyTab);
     router.replace(`${url.pathname}${url.search}${url.hash}`, { scroll: false });
   }, [router, searchParams]);
   const [project, setProject] = useState<ProjectWithClient | null>(null);
+  const [projectBudgetSummary, setProjectBudgetSummary] = useState<ProjectBudgetSummary | null>();
   const [availableProjects, setAvailableProjects] = useState<
     ProjectWithClient[]
   >([]);
@@ -196,6 +208,10 @@ function ProjectDetailContent() {
   }
 
   const loadEntries = useCallback(() => {
+    setProjectBudgetSummary(undefined);
+    api<ApiResponse<ProjectBudgetSummary | null>>(`/projects/${id}/budget-summary`)
+      .then((res) => setProjectBudgetSummary(res.data))
+      .catch(() => setProjectBudgetSummary(null));
     api<ApiListResponse<TimeEntryWithUser>>(`/time-entries?projectId=${id}`)
       .then((res) => setEntries(res.data))
       .catch(() => {});
@@ -216,13 +232,17 @@ function ProjectDetailContent() {
   }, [id]);
 
   const loadInvoices = useCallback(() => {
+    if (!currentUser?.isAdmin) {
+      setInvoices([]);
+      return;
+    }
     api<ApiListResponse<InvoiceListItem>>(`/invoices?projectId=${id}`)
       .then((res) => setInvoices(res.data))
       .catch(() => {});
-  }, [id]);
+  }, [id, currentUser?.isAdmin]);
 
   const loadProjectExpenses = useCallback(() => {
-    api<ApiListResponse<ProjectExpense>>(`/project-expenses?projectId=${id}`)
+    api<ApiListResponse<ProjectExpense>>(`/project-expenses?projectId=${id}&includeArchived=true`)
       .then((res) => setProjectExpenses(res.data))
       .catch(() => {});
   }, [id]);
@@ -331,6 +351,10 @@ function ProjectDetailContent() {
   }, [authenticated, currentUser]);
 
   if (!authenticated) return null;
+
+  const visibleUserExpenses = currentUser?.isAdmin
+    ? userExpenses
+    : userExpenses.filter((expense) => expense.userId === currentUser?.id);
 
   // Group entries by user for the summary
   const byUser = entries.reduce<
@@ -470,7 +494,7 @@ function ProjectDetailContent() {
   const netProfitCents = revenueCents - laborCostCents;
 
   // Budget tracking
-  const expensesTotalCents = userExpenses.reduce(
+  const expensesTotalCents = visibleUserExpenses.reduce(
     (sum, e) => sum + Number(e.totalCents),
     0,
   );
@@ -616,6 +640,7 @@ function ProjectDetailContent() {
   }
 
   async function handleDocDelete(docId: string) {
+    if (!window.confirm("Delete this document? This cannot be undone.")) return;
     try {
       await api(`/documents/${docId}`, { method: "DELETE" });
       addToast("Document removed");
@@ -762,12 +787,10 @@ function ProjectDetailContent() {
               <div className="flex items-center gap-3">
                 {currentUser?.isAdmin && (
                   <>
-                    <Link
+                    <Link title={`Edit project: ${project.name}`} aria-label={`Edit project: ${project.name}`}
                       href={`/projects/${id}/edit`}
-                      className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                    >
-                      Edit
-                    </Link>
+                      className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
+                    ><PencilIcon /></Link>
                     <button
                       type="button"
                       onClick={
@@ -788,13 +811,13 @@ function ProjectDetailContent() {
                     </button>
                   </>
                 )}
-                <span className="rounded-full bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-xs font-medium px-3 py-1">
+                <span className="rounded-full capitalize bg-emerald-100 dark:bg-emerald-900 text-emerald-800 dark:text-emerald-200 text-xs font-medium px-3 py-1">
                   {project.status}
                 </span>
               </div>
             </div>
 
-            <ProjectTabs activeTab={activeTab} onChange={selectTab} />
+            <ProjectTabs activeTab={activeTab} onChange={selectTab} canConfigure={Boolean(currentUser?.isAdmin)} canViewInvoices={Boolean(currentUser?.isAdmin)} />
 
             <div id="project-panel-overview" role="tabpanel" aria-labelledby="project-tab-overview" hidden={activeTab !== "overview"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
             {project.description && (
@@ -836,11 +859,15 @@ function ProjectDetailContent() {
                   <p className="mt-1">{project.projectManager.name}</p>
                 </div>
               )}
-              {projectContacts.length > 0 && (
-                <div className="sm:col-span-2">
+              {(projectContacts.length > 0 || currentUser?.isAdmin) && (
+                <div className="col-span-full min-w-0">
+                  <div className="flex flex-wrap items-center justify-start gap-3">
                   <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
                     Contacts
                   </h3>
+                  {currentUser?.isAdmin && <ProjectRecordsManager projectId={id} section="contacts" onClose={loadProjectContacts} />}
+                  </div>
+                  {projectContacts.length === 0 && <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">No contacts assigned.</p>}
                   <div className="mt-1 space-y-1">
                     {projectContacts.map((pc) => (
                       <div
@@ -880,7 +907,223 @@ function ProjectDetailContent() {
               )}
             </div>
 
+                {/* ── Notes ─────────────────────────────────────────── */}
+                <section id="notes" className="mb-10">
+                  <div className="flex items-center justify-between mb-4">
+                    <h2 className="text-lg font-semibold">Notes</h2>
+                    {!addingNote && (
+                      <button
+                        onClick={() => setAddingNote(true)}
+                        className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
+                      >
+                        + Note
+                      </button>
+                    )}
+                  </div>
+
+                  {addingNote && (
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!newNoteContent.trim()) return;
+                        setSavingNote(true);
+                        try {
+                          await api<ApiResponse<ProjectNoteWithAuthor>>(
+                            "/project-notes",
+                            {
+                              method: "POST",
+                              body: JSON.stringify({
+                                projectId: id,
+                                userId: currentUser!.id,
+                                content: newNoteContent.trim(),
+                              }),
+                            },
+                          );
+                          setNewNoteContent("");
+                          setAddingNote(false);
+                          loadNotes();
+                        } catch {
+                          addToast("Failed to save note", "error");
+                        } finally {
+                          setSavingNote(false);
+                        }
+                      }}
+                      className="mb-4"
+                    >
+                      <textarea
+                        value={newNoteContent}
+                        onChange={(e) => setNewNoteContent(e.target.value)}
+                        placeholder="Add a note…"
+                        rows={3}
+                        autoFocus
+                        className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                      />
+                      <div className="flex justify-end gap-2 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddingNote(false);
+                            setNewNoteContent("");
+                          }}
+                          className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
+                        >
+                          Cancel
+                        </button>
+                        <Button variant="secondary"
+                          type="submit"
+                          disabled={savingNote || !newNoteContent.trim()}
+                        >
+                          {savingNote ? "Saving…" : "Save"}
+                        </Button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
+                    {notes.length === 0 ? (
+                      <p className="text-sm text-gray-400 dark:text-gray-500">
+                        No notes yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-4">
+                        {notes.map((note) => {
+                          const isEdited =
+                            new Date(note.updatedAt).getTime() -
+                              new Date(note.createdAt).getTime() >
+                            2000;
+                          const isEditing = editingNoteId === note.id;
+                          const canEdit = currentUser?.id === note.userId;
+                          const canDelete =
+                            currentUser?.isAdmin ||
+                            currentUser?.id === note.userId;
+
+                          return (
+                            <div
+                              key={note.id}
+                              className="hover-action-row border-l-2 border-emerald-500 pl-3 py-0.5"
+                            >
+                              {isEditing ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    value={editingNoteContent}
+                                    onChange={(e) =>
+                                      setEditingNoteContent(e.target.value)
+                                    }
+                                    rows={3}
+                                    autoFocus
+                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
+                                  />
+                                  <div className="flex gap-2">
+                                    <Button variant="secondary"
+                                      onClick={async () => {
+                                        if (!editingNoteContent.trim()) return;
+                                        try {
+                                          await api<
+                                            ApiResponse<ProjectNoteWithAuthor>
+                                          >(`/project-notes/${note.id}`, {
+                                            method: "PUT",
+                                            body: JSON.stringify({
+                                              content:
+                                                editingNoteContent.trim(),
+                                            }),
+                                          });
+                                          setEditingNoteId(null);
+                                          loadNotes();
+                                        } catch {
+                                          addToast(
+                                            "Failed to update note",
+                                            "error",
+                                          );
+                                        }
+                                      }}
+                                    >
+                                      Save
+                                    </Button>
+                                    <button
+                                      onClick={() => setEditingNoteId(null)}
+                                      className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap mb-1">
+                                  {note.content}
+                                </p>
+                              )}
+                              <div className="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500 ml-2">
+                                <span className="font-medium text-gray-500 dark:text-gray-400">
+                                  {note.author.name}
+                                </span>
+                                <span>·</span>
+                                {isEdited ? (
+                                  <span className="italic">
+                                    edited{" "}
+                                    <time dateTime={note.updatedAt}>
+                                      {new Date(
+                                        note.updatedAt,
+                                      ).toLocaleString()}
+                                    </time>
+                                  </span>
+                                ) : (
+                                  <time dateTime={note.createdAt}>
+                                    {new Date(note.createdAt).toLocaleString()}
+                                  </time>
+                                )}
+                                {(canEdit || canDelete) && !isEditing && (
+                                  <span className="hover-row-action inline-flex items-center gap-2">
+                                    <span>·</span>
+                                    {canEdit && (
+                                      <button title="Edit note" aria-label="Edit note"
+                                        onClick={() => {
+                                          setEditingNoteId(note.id);
+                                          setEditingNoteContent(note.content);
+                                        }}
+                                        className="text-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
+                                      ><PencilIcon /></button>
+                                    )}
+                                    {canEdit && canDelete && <span>·</span>}
+                                    {canDelete && (
+                                      <button title="Delete note" aria-label="Delete note"
+                                        onClick={async () => {
+                                          if (!window.confirm("Delete this note? This cannot be undone.")) return;
+                                          try {
+                                            await api(
+                                              `/project-notes/${note.id}`,
+                                              {
+                                                method: "DELETE",
+                                              },
+                                            );
+                                            loadNotes();
+                                          } catch {
+                                            addToast(
+                                              "Failed to delete note",
+                                              "error",
+                                            );
+                                          }
+                                        }}
+                                        className="text-sm font-medium text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                                      ><TrashIcon /></button>
+                                    )}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
             {/* ── Project Metrics ──────────────────────────────── */}
+            {currentUser?.isAdmin && (
+              <section aria-labelledby="project-team-heading" className="mb-6 flex items-center justify-between gap-3">
+                <h2 id="project-team-heading" className="text-lg font-semibold">Team</h2>
+                <ProjectRecordsManager projectId={id} section="rates" onClose={() => { loadProjectUserRates(); loadEntries(); }} />
+              </section>
+            )}
             {entries.length > 0 && (
               <div className="mb-10 space-y-6">
                 {/* Financial summary */}
@@ -1084,58 +1327,45 @@ function ProjectDetailContent() {
                   </section>
                 )}
 
-                {/* Employee: budget % only */}
-                {!currentUser?.isAdmin &&
-                  (project.budgetCents != null ||
-                    project.budgetHours != null) && (
-                    <div className="grid grid-cols-1 gap-4">
-                      <div
-                        className={`rounded-lg border p-4 ${
-                          (budgetHoursPct ?? budgetPct ?? 0) < 90
-                            ? "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-                            : (budgetHoursPct ?? budgetPct ?? 0) < 100
-                              ? "border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20"
-                              : "border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20"
-                        }`}
-                      >
-                        <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
-                          Budget
-                        </p>
-                        {project.budgetHours != null ? (
-                          <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
-                            {totalHours.toFixed(1)} /{" "}
-                            {Number(project.budgetHours).toFixed(0)}h
-                          </p>
-                        ) : (
-                          <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
-                            {(budgetPct ?? 0).toFixed(0)}% used
-                          </p>
-                        )}
-                        {(budgetHoursPct ?? budgetPct) != null && (
-                          <div className="mt-2">
-                            <div className="h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700">
-                              <div
-                                className={`h-1.5 rounded-full ${
-                                  (budgetHoursPct ?? budgetPct ?? 0) >= 90
-                                    ? "bg-red-500"
-                                    : (budgetHoursPct ?? budgetPct ?? 0) >= 70
-                                      ? "bg-amber-500"
-                                      : "bg-emerald-500"
-                                }`}
-                                style={{
-                                  width: `${budgetHoursPct ?? budgetPct}%`,
-                                }}
-                              />
+                {!currentUser?.isAdmin && (project.budgetCents != null || project.budgetHours != null) && (
+                  <section aria-labelledby="employee-project-budget-heading">
+                    <h2 id="employee-project-budget-heading" className="mb-3 text-lg font-semibold">Project Budget</h2>
+                    {projectBudgetSummary ? (
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        {[
+                          { label: "Hours", remaining: projectBudgetSummary.remainingHours,
+                            used: projectBudgetSummary.usedHours, total: projectBudgetSummary.budgetHours,
+                            format: (value: number) => `${value.toFixed(2)}h` },
+                          { label: "Budget (CAD)", remaining: projectBudgetSummary.remainingCents,
+                            used: projectBudgetSummary.budgetUsedCents, total: projectBudgetSummary.budgetCents,
+                            format: formatCurrency },
+                        ].map(({ label, remaining, used, total, format }) => {
+                          if (total == null || remaining == null || used == null) return null;
+                          const percent = total > 0 ? Math.max(0, Math.min(100, used / total * 100)) : null;
+                          return (
+                            <div key={label} className={`rounded-lg border p-4 ${remaining < 0
+                              ? "border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20"
+                              : "border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800"}`}>
+                              <p className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">{label}</p>
+                              <p className={`mt-1 text-xl font-bold tabular-nums ${remaining < 0
+                                ? "text-red-700 dark:text-red-300" : "text-emerald-700 dark:text-emerald-300"}`}>
+                                {format(Math.abs(remaining))} {remaining < 0 ? "over budget" : "remaining"}
+                              </p>
+                              <p className="mt-1 text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                                {format(used)} / {format(total)} used
+                              </p>
+                              {percent != null && <div className="mt-2 h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700" aria-hidden="true">
+                                <div className={`h-1.5 rounded-full ${percent >= 90 ? "bg-red-500" : percent >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${percent}%` }} />
+                              </div>}
                             </div>
-                            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                              {(budgetHoursPct ?? budgetPct ?? 0).toFixed(0)}%
-                              used
-                            </p>
-                          </div>
-                        )}
+                          );
+                        })}
                       </div>
-                    </div>
-                  )}
+                    ) : <p role="status" className="text-sm text-gray-500 dark:text-gray-400">
+                      {projectBudgetSummary === undefined ? "Loading project budget…" : "Project budget is currently unavailable."}
+                    </p>}
+                  </section>
+                )}
 
                 {weeklyHours.length > 0 && (
                   <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4">
@@ -1294,7 +1524,6 @@ function ProjectDetailContent() {
             <section id="project-tasks" className="mb-10">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold">Project Tasks</h2>
-                {currentUser?.isAdmin && <Link href={`/projects/${id}/edit#project-tasks`} className="text-sm font-medium text-emerald-600 hover:underline dark:text-emerald-400">Manage Project Tasks</Link>}
               </div>
               {/* ── Summary by Task ── */}
               {tasks.length > 0 && (
@@ -1345,24 +1574,16 @@ function ProjectDetailContent() {
                                           isExpanded ? null : t.id,
                                         )
                                       }
-                                      className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+                                      className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
                                       aria-label={
                                         isExpanded ? "Collapse" : "Expand"
                                       }
-                                    >
-                                      <svg
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        viewBox="0 0 20 20"
-                                        fill="currentColor"
-                                        className={`h-4 w-4 transition-transform ${isExpanded ? "rotate-90" : ""}`}
-                                      >
-                                        <path
-                                          fillRule="evenodd"
-                                          d="M8.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L11.94 10 8.22 6.28a.75.75 0 0 1 0-1.06Z"
-                                          clipRule="evenodd"
-                                        />
-                                      </svg>
-                                    </button>
+                                    aria-expanded={isExpanded}
+                                  >
+                                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="currentColor" className={`h-4 w-4 shrink-0 transition-transform ${isExpanded ? "rotate-90" : ""}`}>
+                                      <path fillRule="evenodd" d="M7.22 5.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 1 1-1.06-1.06L10.94 10 7.22 6.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
+                                    </svg>
+                                  </button>
                                   )}
                                   {!hasPerPersonData && (
                                     <span className="w-4 inline-block" />
@@ -1512,22 +1733,25 @@ function ProjectDetailContent() {
               {tasks.length === 0 && <p className="text-sm text-gray-500 dark:text-gray-400">No project tasks yet.</p>}
             </section>
                 {/* Milestones */}
-                {milestones.length > 0 && (
                   <section id="milestones" className="mb-10 scroll-mt-6">
-                    <h2 className="text-lg font-semibold mb-4">Milestones</h2>
+                    <div className="mb-4 flex items-center justify-between gap-4">
+                      <h2 className="text-lg font-semibold">Milestones</h2>
+                      <MilestoneEditor projectId={String(id)} onSaved={loadMilestones} />
+                    </div>
+                    {milestones.length > 0 ? (
                     <div className="relative overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                      <table className="w-full min-w-[36rem] table-fixed text-sm">
+                      <table className="w-full min-w-[42rem] table-fixed text-sm">
                         <thead>
                           <tr className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
                             <th scope="col" className="px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400">Milestone</th>
                             <th scope="col" className="w-36 whitespace-nowrap px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400">Due date</th>
                             <th scope="col" className="w-36 whitespace-nowrap px-4 py-2.5 text-left font-medium text-gray-500 dark:text-gray-400">Completed date</th>
-                            <th scope="col" className="w-36 px-4 py-2.5"><span className="sr-only">Actions</span></th>
+                            <th scope="col" className="w-44 px-4 py-2.5"><span className="sr-only">Actions</span></th>
                           </tr>
                         </thead>
                         <tbody>
                           {milestones.map((m) => (
-                            <tr key={m.id} className="border-b border-gray-100 dark:border-gray-700/50 last:border-0">
+                            <tr key={m.id} className="hover-action-row border-b border-gray-100 dark:border-gray-700/50 last:border-0">
                               <td className={`break-words px-4 py-2.5 ${m.completedAt ? "text-gray-500 dark:text-gray-400" : ""}`}>
                                 <span className="flex items-center gap-2">
                                   {m.completedAt && (
@@ -1548,6 +1772,7 @@ function ProjectDetailContent() {
                                 {m.completedAt ? <time dateTime={m.completedAt}>{new Date(m.completedAt).toLocaleDateString("en-CA")}</time> : "—"}
                               </td>
                               <td className="px-4 py-2.5 text-right">
+                                <div className="flex items-center justify-end gap-3">
                                 <MilestoneStatus
                                   milestone={m}
                                   canComplete={nextMilestoneId === m.id}
@@ -1555,27 +1780,30 @@ function ProjectDetailContent() {
                                   canManage={Boolean(currentUser?.isAdmin)}
                                   onChange={(updated) => setMilestones((items) => items.map((item) => item.id === updated.id ? updated : item))}
                                 />
+                                <MilestoneEditor projectId={String(id)} milestone={m} canDelete={Boolean(currentUser?.isAdmin)} onSaved={loadMilestones} />
+                                </div>
                               </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
+                    ) : <p className="text-sm text-gray-500 dark:text-gray-400">No milestones yet.</p>}
                   </section>
-                )}
-                {milestones.length === 0 && <p className="mb-8 text-sm text-gray-500 dark:text-gray-400">No milestones yet.</p>}
             </div>
 
             <div id="project-panel-time-expenses" role="tabpanel" aria-labelledby="project-tab-time-expenses" hidden={activeTab !== "time-expenses"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
             <section id="expenses" className="mb-10">
               <div className="flex items-center justify-between mb-4">
                 <h2 className="text-lg font-semibold">Expenses</h2>
+                <div className="flex flex-wrap items-center justify-end gap-4">
                 <button
                   onClick={() => setShowExpenseForm((v) => !v)}
-                  className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors"
+                  className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
                 >
                   {showExpenseForm ? "Cancel" : "+ Log Expense"}
                 </button>
+                </div>
               </div>
 
               {showExpenseForm && (
@@ -1658,7 +1886,7 @@ function ProjectDetailContent() {
                       className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                     >
                       <option value="">Select…</option>
-                      {projectExpenses.map((pe) => (
+                      {projectExpenses.filter((pe) => !pe.archivedAt).map((pe) => (
                         <option key={pe.id} value={pe.id}>
                           {pe.name}{" "}
                           {pe.type !== "dollar" &&
@@ -1754,23 +1982,23 @@ function ProjectDetailContent() {
                   </div>
 
                   <div className="sm:col-span-2">
-                    <button
+                    <Button variant="secondary"
                       type="submit"
                       disabled={savingExpense}
-                      className="rounded-lg bg-emerald-600 px-6 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+
                     >
                       {savingExpense ? "Logging…" : "Log Expense"}
-                    </button>
+                    </Button>
                   </div>
                 </form>
               )}
 
-              {userExpenses.length === 0 && !showExpenseForm ? (
+              {visibleUserExpenses.length === 0 && !showExpenseForm ? (
                 <p className="text-gray-500 dark:text-gray-400 text-sm">
                   No expenses logged yet. Click &quot;+ Log Expense&quot; to add
                   one.
                 </p>
-              ) : userExpenses.length > 0 ? (
+              ) : visibleUserExpenses.length > 0 ? (
                 <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 overflow-hidden">
                   <table className="w-full text-sm">
                     <thead>
@@ -1796,7 +2024,7 @@ function ProjectDetailContent() {
                       </tr>
                     </thead>
                     <tbody>
-                      {userExpenses.map((ue) => {
+                      {visibleUserExpenses.map((ue) => {
                         const canManage =
                           currentUser?.isAdmin || currentUser?.id === ue.userId;
                         const isEditing = editingExpenseId === ue.id;
@@ -1858,12 +2086,13 @@ function ProjectDetailContent() {
                                   }}
                                   className="w-full rounded border border-gray-300 px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                 >
-                                  {projectExpenses.map((projectExpense) => (
+                                  {projectExpenses.filter((projectExpense) => !projectExpense.archivedAt || projectExpense.id === ue.projectExpenseId).map((projectExpense) => (
                                     <option
                                       key={projectExpense.id}
                                       value={projectExpense.id}
                                     >
                                       {projectExpense.name}
+                                      {projectExpense.archivedAt ? " (archived)" : ""}
                                     </option>
                                   ))}
                                 </select>
@@ -1941,19 +2170,18 @@ function ProjectDetailContent() {
                             </td>
                             <td className="px-4 py-2.5 text-right">
                               <div className="flex items-center justify-end gap-2">
-                                <button
+                                <Button variant="secondary"
                                   onClick={() => handleEditExpenseSave(ue)}
                                   disabled={savingExpense}
-                                  className="text-xs text-emerald-600 hover:underline"
                                 >
                                   Save
-                                </button>
+                                </Button>
                                 <button
                                   onClick={() => {
                                     setEditingExpenseId(null);
                                     setEditExpenseForm(null);
                                   }}
-                                  className="text-xs text-gray-500 hover:underline"
+                                  className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
                                 >
                                   Cancel
                                 </button>
@@ -2004,22 +2232,14 @@ function ProjectDetailContent() {
                             <td className="px-4 py-2.5 text-right">
                               {canManage && (
                                 <div className="flex items-center justify-end gap-3">
-                                  <button
+                                  <button title={`Edit expense: ${ue.expenseName}`}
                                     onClick={() => startEditExpense(ue)}
-                                    className="text-gray-400 hover:text-emerald-600 transition-colors"
-                                    aria-label="Edit expense"
-                                  >
-                                    <svg
-                                      xmlns="http://www.w3.org/2000/svg"
-                                      viewBox="0 0 20 20"
-                                      fill="currentColor"
-                                      className="h-4 w-4"
-                                    >
-                                      <path d="M2.695 14.763l-1.262 3.154a.5.5 0 0 0 .65.65l3.155-1.262a4 4 0 0 0 1.343-.885L17.5 5.5a2.121 2.121 0 0 0-3-3L3.58 13.42a4 4 0 0 0-.885 1.343Z" />
-                                    </svg>
-                                  </button>
-                                  <button
+                                    className="text-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
+                                    aria-label={`Edit expense: ${ue.expenseName}`}
+                                  ><PencilIcon /></button>
+                                  <button title={`Delete expense: ${ue.expenseName}`}
                                     onClick={async () => {
+                                      if (!window.confirm("Delete this logged expense? This cannot be undone.")) return;
                                       try {
                                         await api(`/user-expenses/${ue.id}`, {
                                           method: "DELETE",
@@ -2033,22 +2253,9 @@ function ProjectDetailContent() {
                                         );
                                       }
                                     }}
-                                    className="text-gray-400 hover:text-red-500 transition-colors"
-                                    aria-label="Delete expense"
-                                  >
-                                    <svg
-                                      xmlns="http://www.w3.org/2000/svg"
-                                      viewBox="0 0 20 20"
-                                      fill="currentColor"
-                                      className="h-4 w-4"
-                                    >
-                                      <path
-                                        fillRule="evenodd"
-                                        d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z"
-                                        clipRule="evenodd"
-                                      />
-                                    </svg>
-                                  </button>
+                                    className="text-sm font-medium text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                                    aria-label={`Delete expense: ${ue.expenseName}`}
+                                  ><TrashIcon /></button>
                                 </div>
                               )}
                             </td>
@@ -2067,7 +2274,7 @@ function ProjectDetailContent() {
                         <td className="px-4 py-2.5 text-right tabular-nums font-bold">
                           $
                           {(
-                            userExpenses.reduce(
+                            visibleUserExpenses.reduce(
                               (sum, ue) => sum + Number(ue.totalCents ?? 0),
                               0,
                             ) / 100
@@ -2087,7 +2294,7 @@ function ProjectDetailContent() {
                 <h2 className="text-lg font-semibold">Time Tracking</h2>
                 <button
                   onClick={() => setShowForm((v) => !v)}
-                  className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors"
+                  className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
                 >
                   {showForm ? "Cancel" : "+ Log Time"}
                 </button>
@@ -2190,13 +2397,12 @@ function ProjectDetailContent() {
                   </div>
 
                   <div className="sm:col-span-2">
-                    <button
+                    <Button variant="secondary"
                       type="submit"
                       disabled={saving}
-                      className="rounded-lg bg-emerald-600 px-6 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
                     >
                       {saving ? "Saving…" : "Save Entry"}
-                    </button>
+                    </Button>
                   </div>
                 </form>
               )}
@@ -2404,19 +2610,19 @@ function ProjectDetailContent() {
                                 />
                               </td>
                               <td className="px-3 py-2 text-right whitespace-nowrap">
-                                <button
+                                <Button variant="secondary"
                                   onClick={handleEditEntrySave}
                                   disabled={saving}
-                                  className="text-xs rounded bg-emerald-600 text-white px-2.5 py-1 hover:bg-emerald-700 disabled:opacity-50 transition-colors mr-1"
+                                  className="mr-1"
                                 >
                                   Save
-                                </button>
+                                </Button>
                                 <button
                                   onClick={() => {
                                     setEditingEntryId(null);
                                     setEditEntryForm(null);
                                   }}
-                                  className="text-xs rounded border border-gray-300 px-2.5 py-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                                  className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
                                 >
                                   Cancel
                                 </button>
@@ -2425,14 +2631,10 @@ function ProjectDetailContent() {
                           ) : (
                             <tr
                               key={entry.id}
-                              className="linked-row border-b border-gray-100 dark:border-gray-700/50 last:border-0"
+                              className="hover-action-row border-b border-gray-100 dark:border-gray-700/50 last:border-0"
                             >
                               <td className="px-4 py-2.5 whitespace-nowrap">
-                                {canManageEntry && movingEntryId !== entry.id ? (
-                                  <button type="button" onClick={() => startEditEntry(entry)} className="row-link text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label={`Open time entry for ${entry.user.name} on ${formatDateString(entry.date)}`}>
-                                    {formatDateString(entry.date)}
-                                  </button>
-                                ) : formatDateString(entry.date)}
+                                {formatDateString(entry.date)}
                               </td>
                               <td className="px-4 py-2.5 text-gray-600 dark:text-gray-300">
                                 {entry.task?.name || "—"}
@@ -2460,7 +2662,7 @@ function ProjectDetailContent() {
                                         onChange={(e) =>
                                           setMoveProjectId(e.target.value)
                                         }
-                                        className="max-w-48 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                                        className="max-w-48 rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 py-1 pl-3 text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500"
                                       >
                                         <option value="">Move to...</option>
                                         {moveProjects.map((p) => (
@@ -2469,57 +2671,54 @@ function ProjectDetailContent() {
                                           </option>
                                         ))}
                                       </select>
-                                      <button
+                                      <Button variant="secondary"
                                         onClick={handleMoveEntrySave}
                                         disabled={saving || !moveProjectId}
-                                        className="text-xs rounded bg-emerald-600 text-white px-2.5 py-1 hover:bg-emerald-700 disabled:opacity-50 transition-colors"
                                       >
                                         Save
-                                      </button>
+                                      </Button>
                                       <button
                                         onClick={() => {
                                           setMovingEntryId(null);
                                           setMoveProjectId("");
                                         }}
-                                        className="text-xs rounded border border-gray-300 dark:border-gray-600 px-2.5 py-1 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
+                                        className="text-sm font-medium text-emerald-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-400"
                                       >
                                         Cancel
                                       </button>
                                     </>
                                   ) : entry.locked ? (
-                                    <span className="rounded-full bg-gray-100 dark:bg-gray-700 px-2 py-0.5 text-xs text-gray-500 dark:text-gray-400">
+                                    <span className="rounded-full capitalize bg-gray-100 dark:bg-gray-700 px-2 py-0.5 text-xs text-gray-500 dark:text-gray-400">
                                       Locked
                                     </span>
                                   ) : (
                                     <>
                                       {canManageEntry && (
                                         <button
-                                          onClick={() => handleDelete(entry.id)}
-                                          className="text-gray-400 hover:text-red-500 transition-colors"
-                                          aria-label="Delete entry"
-                                        >
-                                          <svg
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            viewBox="0 0 20 20"
-                                            fill="currentColor"
-                                            className="h-4 w-4"
-                                          >
-                                            <path
-                                              fillRule="evenodd"
-                                              d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z"
-                                              clipRule="evenodd"
-                                            />
-                                          </svg>
-                                        </button>
+                                          type="button"
+                                          onClick={() => startEditEntry(entry)}
+                                          aria-label={`Edit time entry for ${entry.user.name} on ${formatDateString(entry.date)}`}
+                                          title={`Edit time entry for ${entry.user.name} on ${formatDateString(entry.date)}`}
+                                          className="hover-row-action text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                                        ><PencilIcon /></button>
                                       )}
+
                                       {canManageEntry && (
                                         <button
                                           onClick={() => startMoveEntry(entry)}
-                                          className="rounded border border-gray-300 dark:border-gray-600 px-2 py-1 text-xs font-medium text-gray-600 dark:text-gray-300 hover:border-emerald-500 hover:text-emerald-600 transition-colors"
-                                          aria-label="Move entry"
+                                          className="hover-row-action text-sm font-medium text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+                                          aria-label={`Move time entry: ${formatDateString(entry.date)}`}
+                                          title={`Move time entry: ${formatDateString(entry.date)}`}
                                         >
-                                          Move
+                                          <MoveIcon />
                                         </button>
+                                      )}
+                                      {canManageEntry && (
+                                        <button title={`Delete time entry: ${formatDateString(entry.date)}`}
+                                          onClick={() => handleDelete(entry.id)}
+                                          className="hover-row-action text-sm font-medium text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                                          aria-label={`Delete time entry: ${formatDateString(entry.date)}`}
+                                        ><TrashIcon /></button>
                                       )}
                                     </>
                                   )}
@@ -2536,7 +2735,14 @@ function ProjectDetailContent() {
             </section>
             </div>
 
-            <div id="project-panel-documents-notes" role="tabpanel" aria-labelledby="project-tab-documents-notes" hidden={activeTab !== "documents-notes"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+            {currentUser?.isAdmin && (
+              <div id="project-panel-configuration" role="tabpanel" aria-labelledby="project-tab-configuration" hidden={activeTab !== "configuration"} tabIndex={0} className="min-w-0 space-y-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+                <ProjectRecordsManager projectId={id} section="tasks" inline onClose={() => { loadTimeCategories(); loadEntries(); }} />
+                <ProjectRecordsManager projectId={id} section="expenses" inline onClose={loadProjectExpenses} />
+              </div>
+            )}
+
+            <div id="project-panel-documents" role="tabpanel" aria-labelledby="project-tab-documents" hidden={activeTab !== "documents"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
             {/* ── Documents ────────────────────────────────────── */}
             <section id="documents" className="mb-10">
               <h2 className="text-lg font-semibold mb-4">Documents</h2>
@@ -2586,223 +2792,10 @@ function ProjectDetailContent() {
               )}
             </section>
 
-                {/* ── Notes ─────────────────────────────────────────── */}
-                <section id="notes" className="mb-10">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="text-lg font-semibold">Notes</h2>
-                    {!addingNote && (
-                      <button
-                        onClick={() => setAddingNote(true)}
-                        className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 transition-colors"
-                      >
-                        + Note
-                      </button>
-                    )}
-                  </div>
 
-                  {addingNote && (
-                    <form
-                      onSubmit={async (e) => {
-                        e.preventDefault();
-                        if (!newNoteContent.trim()) return;
-                        setSavingNote(true);
-                        try {
-                          await api<ApiResponse<ProjectNoteWithAuthor>>(
-                            "/project-notes",
-                            {
-                              method: "POST",
-                              body: JSON.stringify({
-                                projectId: id,
-                                userId: currentUser!.id,
-                                content: newNoteContent.trim(),
-                              }),
-                            },
-                          );
-                          setNewNoteContent("");
-                          setAddingNote(false);
-                          loadNotes();
-                        } catch {
-                          addToast("Failed to save note", "error");
-                        } finally {
-                          setSavingNote(false);
-                        }
-                      }}
-                      className="mb-4"
-                    >
-                      <textarea
-                        value={newNoteContent}
-                        onChange={(e) => setNewNoteContent(e.target.value)}
-                        placeholder="Add a note…"
-                        rows={3}
-                        autoFocus
-                        className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
-                      />
-                      <div className="flex justify-end gap-2 mt-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddingNote(false);
-                            setNewNoteContent("");
-                          }}
-                          className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1.5 text-sm font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={savingNote || !newNoteContent.trim()}
-                          className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm text-white font-medium hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-                        >
-                          {savingNote ? "Saving…" : "Save"}
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5">
-                    {notes.length === 0 ? (
-                      <p className="text-sm text-gray-400 dark:text-gray-500">
-                        No notes yet.
-                      </p>
-                    ) : (
-                      <div className="space-y-4">
-                        {notes.map((note) => {
-                          const isEdited =
-                            new Date(note.updatedAt).getTime() -
-                              new Date(note.createdAt).getTime() >
-                            2000;
-                          const isEditing = editingNoteId === note.id;
-                          const canEdit = currentUser?.id === note.userId;
-                          const canDelete =
-                            currentUser?.isAdmin ||
-                            currentUser?.id === note.userId;
-
-                          return (
-                            <div
-                              key={note.id}
-                              className="border-l-2 border-emerald-500 pl-3 py-0.5"
-                            >
-                              {isEditing ? (
-                                <div className="space-y-2">
-                                  <textarea
-                                    value={editingNoteContent}
-                                    onChange={(e) =>
-                                      setEditingNoteContent(e.target.value)
-                                    }
-                                    rows={3}
-                                    autoFocus
-                                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-none"
-                                  />
-                                  <div className="flex gap-2">
-                                    <button
-                                      onClick={async () => {
-                                        if (!editingNoteContent.trim()) return;
-                                        try {
-                                          await api<
-                                            ApiResponse<ProjectNoteWithAuthor>
-                                          >(`/project-notes/${note.id}`, {
-                                            method: "PUT",
-                                            body: JSON.stringify({
-                                              content:
-                                                editingNoteContent.trim(),
-                                            }),
-                                          });
-                                          setEditingNoteId(null);
-                                          loadNotes();
-                                        } catch {
-                                          addToast(
-                                            "Failed to update note",
-                                            "error",
-                                          );
-                                        }
-                                      }}
-                                      className="rounded-lg bg-emerald-600 px-3 py-1 text-xs text-white font-medium hover:bg-emerald-700 transition-colors"
-                                    >
-                                      Save
-                                    </button>
-                                    <button
-                                      onClick={() => setEditingNoteId(null)}
-                                      className="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-1 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : (
-                                <p className="text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap mb-1">
-                                  {note.content}
-                                </p>
-                              )}
-                              <div className="flex items-center gap-2 text-xs text-gray-400 dark:text-gray-500 ml-2">
-                                <span className="font-medium text-gray-500 dark:text-gray-400">
-                                  {note.author.name}
-                                </span>
-                                <span>·</span>
-                                {isEdited ? (
-                                  <span className="italic">
-                                    edited{" "}
-                                    <time dateTime={note.updatedAt}>
-                                      {new Date(
-                                        note.updatedAt,
-                                      ).toLocaleString()}
-                                    </time>
-                                  </span>
-                                ) : (
-                                  <time dateTime={note.createdAt}>
-                                    {new Date(note.createdAt).toLocaleString()}
-                                  </time>
-                                )}
-                                {(canEdit || canDelete) && !isEditing && (
-                                  <>
-                                    <span>·</span>
-                                    {canEdit && (
-                                      <button
-                                        onClick={() => {
-                                          setEditingNoteId(note.id);
-                                          setEditingNoteContent(note.content);
-                                        }}
-                                        className="hover:text-gray-600 dark:hover:text-gray-200 transition-colors bg-transparent"
-                                      >
-                                        edit
-                                      </button>
-                                    )}
-                                    {canEdit && canDelete && <span>·</span>}
-                                    {canDelete && (
-                                      <button
-                                        onClick={async () => {
-                                          try {
-                                            await api(
-                                              `/project-notes/${note.id}`,
-                                              {
-                                                method: "DELETE",
-                                              },
-                                            );
-                                            loadNotes();
-                                          } catch {
-                                            addToast(
-                                              "Failed to delete note",
-                                              "error",
-                                            );
-                                          }
-                                        }}
-                                        className="hover:text-red-500 transition-colors bg-transparent"
-                                      >
-                                        delete
-                                      </button>
-                                    )}
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </section>
             </div>
 
-            <div id="project-panel-invoices" role="tabpanel" aria-labelledby="project-tab-invoices" hidden={activeTab !== "invoices"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+            {currentUser?.isAdmin && <div id="project-panel-invoices" role="tabpanel" aria-labelledby="project-tab-invoices" hidden={activeTab !== "invoices"} tabIndex={0} className="min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
             {/* ── Invoices ─────────────────────────────────── */}
             <section id="invoices" className="mb-10">
               <div className="flex items-center justify-between mb-4">
@@ -2874,7 +2867,7 @@ function ProjectDetailContent() {
               )}
             </section>
 
-            </div>
+            </div>}
 
           </>
         )}
@@ -2969,7 +2962,7 @@ function CategoryDropzone({
       {documents.length > 0 && (
         <ul className="space-y-1 mb-3">
           {documents.map((doc) => (
-            <li key={doc.id} className="linked-row flex items-center gap-2 text-xs group">
+            <li key={doc.id} className="hover-action-row linked-row flex items-center gap-2 text-xs">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 20 20"
@@ -2986,20 +2979,11 @@ function CategoryDropzone({
               >
                 {doc.name}
               </a>
-              <button
+              <button title={`Delete document: ${doc.name}`}
                 onClick={() => onDelete(doc.id)}
-                className="ml-auto shrink-0 opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-all"
-                aria-label="Delete document"
-              >
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  viewBox="0 0 16 16"
-                  fill="currentColor"
-                  className="h-3 w-3"
-                >
-                  <path d="M5.28 4.22a.75.75 0 0 0-1.06 1.06L6.94 8l-2.72 2.72a.75.75 0 1 0 1.06 1.06L8 9.06l2.72 2.72a.75.75 0 1 0 1.06-1.06L9.06 8l2.72-2.72a.75.75 0 0 0-1.06-1.06L8 6.94 5.28 4.22Z" />
-                </svg>
-              </button>
+                className="hover-row-action ml-auto shrink-0 text-sm font-medium text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+                aria-label={`Delete document: ${doc.name}`}
+              ><TrashIcon /></button>
             </li>
           ))}
         </ul>
@@ -3047,7 +3031,7 @@ function DocumentRow({
   onDelete: (id: string) => void;
 }) {
   return (
-    <div className="linked-row flex items-center gap-4 px-4 py-3">
+    <div className="hover-action-row linked-row flex items-center gap-4 px-4 py-3">
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 20 20"
@@ -3084,24 +3068,11 @@ function DocumentRow({
           )}
         </p>
       </div>
-      <button
+      <button title={`Remove document: ${doc.name}`}
         onClick={() => onDelete(doc.id)}
-        className="shrink-0 text-gray-400 hover:text-red-500 transition-colors"
-        aria-label="Remove document"
-      >
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 20 20"
-          fill="currentColor"
-          className="h-4 w-4"
-        >
-          <path
-            fillRule="evenodd"
-            d="M8.75 1A2.75 2.75 0 0 0 6 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 1 0 .23 1.482l.149-.022.841 10.518A2.75 2.75 0 0 0 7.596 19h4.807a2.75 2.75 0 0 0 2.742-2.53l.841-10.52.149.023a.75.75 0 0 0 .23-1.482A41.03 41.03 0 0 0 14 4.193V3.75A2.75 2.75 0 0 0 11.25 1h-2.5ZM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4ZM8.58 7.72a.75.75 0 0 0-1.5.06l.3 7.5a.75.75 0 1 0 1.5-.06l-.3-7.5Zm4.34.06a.75.75 0 1 0-1.5-.06l-.3 7.5a.75.75 0 1 0 1.5.06l.3-7.5Z"
-            clipRule="evenodd"
-          />
-        </svg>
-      </button>
+        className="hover-row-action shrink-0 text-sm font-medium text-red-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-400"
+        aria-label={`Remove document: ${doc.name}`}
+      ><TrashIcon /></button>
     </div>
   );
 }

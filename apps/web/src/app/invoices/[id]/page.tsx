@@ -1,5 +1,7 @@
 "use client";
 
+
+import { PencilIcon } from "@/components/pencil-icon";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
@@ -245,16 +247,14 @@ export default function InvoiceDetailPage() {
               {invoice.status !== "void" && (
                 <>
                   {!editing && !confirmVoid && (
-                    <Button
+                    <Button title="Edit Invoice" aria-label="Edit Invoice"
                       onClick={startEditing}
                       disabled={
                         !!invoice.qboInvoiceId &&
                         (invoice.quickbooksSync?.status === "error" ||
                           !invoice.qboSyncToken)
                       }
-                    >
-                      Edit Invoice
-                    </Button>
+                    ><PencilIcon /></Button>
                   )}
                   {confirmVoid ? (
                     <div className="flex items-center gap-2">
@@ -518,7 +518,7 @@ export default function InvoiceDetailPage() {
                 </div>
 
                 <div className="flex gap-2">
-                  <Button
+                  <Button variant="secondary"
                     onClick={handleSave}
                     disabled={
                       saving ||

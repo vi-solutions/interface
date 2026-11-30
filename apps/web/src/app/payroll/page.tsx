@@ -278,6 +278,7 @@ export default function PayrollPage() {
   }
 
   async function unlockPeriod(lockId: string) {
+    if (!window.confirm("Unlock this pay period?")) return;
     setLockLoading(true);
     setError(null);
     try {
@@ -423,7 +424,7 @@ export default function PayrollPage() {
                           {emp.name}
                         </span>
                         {reportBasis === "payroll" && lock && (
-                          <span className="rounded-full bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                          <span className="rounded-full capitalize bg-gray-100 px-2 py-1 text-xs font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">
                             Period locked
                           </span>
                         )}

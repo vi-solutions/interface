@@ -1,5 +1,7 @@
 "use client";
 
+import { Button } from "@/components/ui/button";
+
 import { Suspense, useEffect, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
@@ -681,13 +683,13 @@ function MobileTimeContent() {
             Billable
           </label>
 
-          <button
+          <Button variant="secondary"
             type="submit"
             disabled={saving}
-            className="w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
+            className="w-full"
           >
             {saving ? "Saving…" : "Log Entry"}
-          </button>
+          </Button>
         </form>
       )}
 
@@ -865,20 +867,20 @@ function MobileTimeContent() {
 
                       {/* Actions */}
                       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-2 pt-1">
-                        <button
+                        <Button variant="secondary"
                           onClick={() => handleSaveEdit(entry.id)}
                           disabled={editSaving}
-                          className="min-h-10 min-w-0 rounded-xl bg-emerald-600 px-2 py-2 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
+                          className="min-h-10 min-w-0"
                         >
                           {editSaving ? "Saving…" : "Save"}
-                        </button>
+                        </Button>
                         <button
                           onClick={cancelEdit}
                           className="min-h-10 min-w-0 rounded-xl border border-gray-300 dark:border-gray-600 px-2 py-2 text-sm font-semibold text-gray-700 dark:text-gray-300 active:bg-gray-100 dark:active:bg-gray-700"
                         >
                           Cancel
                         </button>
-                        <button
+                        <button title="Delete entry"
                           onClick={() => {
                             handleDelete(entry.id);
                           }}

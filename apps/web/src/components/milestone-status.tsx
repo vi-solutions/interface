@@ -41,9 +41,9 @@ export function MilestoneStatus({ milestone, canManage, canComplete, canReopen, 
       onClick={toggleCompleted}
       disabled={saving}
       aria-label={`${completed ? "Reopen" : "Complete"} milestone: ${milestone.name}`}
-      className={`rounded-lg border px-3 py-1 text-xs font-medium disabled:opacity-50 ${completed
-        ? "border-gray-300 text-gray-500 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-400 dark:hover:bg-gray-800"
-        : "border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/30"}`}
+      className={`hover-row-action text-sm font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50 ${completed
+        ? "text-gray-500 dark:text-gray-400"
+        : "text-blue-600 dark:text-blue-400"}`}
     >
       {saving ? "Saving…" : completed ? "Reopen" : "Complete"}
     </button>

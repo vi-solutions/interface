@@ -71,6 +71,7 @@ function IntegrationsPageContent() {
   }, [authenticated, user, router, searchParams, addToast]);
 
   async function handleDisconnect() {
+    if (!window.confirm("Disconnect QuickBooks?")) return;
     try {
       await api("/quickbooks/disconnect", { method: "DELETE" });
       setConnection(null);
@@ -84,6 +85,7 @@ function IntegrationsPageContent() {
   }
 
   async function handleDriveDisconnect() {
+    if (!window.confirm("Disconnect Google Drive?")) return;
     try {
       await api("/google-drive/disconnect", { method: "DELETE" });
       setDriveConn(null);

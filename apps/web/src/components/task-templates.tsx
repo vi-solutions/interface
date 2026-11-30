@@ -1,5 +1,9 @@
 "use client";
 
+
+
+import { TrashIcon } from "@/components/trash-icon";
+import { PencilIcon } from "@/components/pencil-icon";
 import { useState } from "react";
 import type { ApiResponse, TaskTemplate, TaskTemplateDto } from "@interface/shared";
 import { api } from "@/lib/api";
@@ -73,7 +77,7 @@ export function TaskTemplates({ templates, onChange }: {
             <Textarea id="template-description" rows={3} maxLength={10000} value={description} onChange={(event) => setDescription(event.target.value)} />
           </FormField>
           <div className="flex gap-2">
-            <Button type="submit">{busy ? "Saving…" : editingId ? "Save Template" : "Create Template"}</Button>
+            <Button variant="secondary" type="submit">{busy ? "Saving…" : editingId ? "Save Template" : "Create Template"}</Button>
             {editingId && <Button type="button" variant="secondary" onClick={reset}>Cancel</Button>}
           </div>
         </fieldset>
@@ -87,10 +91,10 @@ export function TaskTemplates({ templates, onChange }: {
                 {template.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-500 dark:text-gray-400">{template.description}</p>}
               </div>
               <div className="flex shrink-0 gap-2">
-                <Button variant="ghost" disabled={busy} aria-label={`Edit template: ${template.title}`} onClick={() => {
+                <Button title={`Edit template: ${template.title}`} variant="ghost" disabled={busy} aria-label={`Edit template: ${template.title}`} onClick={() => {
                   setEditingId(template.id); setTitle(template.title); setDescription(template.description ?? ""); setError(null);
-                }}>Edit</Button>
-                <Button variant="ghost" disabled={busy} aria-label={`Delete template: ${template.title}`} className="text-red-600 dark:text-red-400" onClick={() => remove(template)}>Delete</Button>
+                }}><PencilIcon /></Button>
+                <Button title={`Delete template: ${template.title}`} variant="ghost" disabled={busy} aria-label={`Delete template: ${template.title}`} className="text-red-600 dark:text-red-400" onClick={() => remove(template)}><TrashIcon /></Button>
               </div>
             </li>
           ))}

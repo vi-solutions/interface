@@ -1,5 +1,7 @@
 "use client";
 
+
+import { Button } from "@/components/ui/button";
 import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import type {
@@ -72,6 +74,7 @@ export default function DocumentsPage() {
   }
 
   async function handleDelete(docId: string) {
+    if (!window.confirm("Delete this document? This cannot be undone.")) return;
     try {
       await api(`/documents/${docId}`, { method: "DELETE" });
       addToast("Document removed");
@@ -194,13 +197,13 @@ export default function DocumentsPage() {
             </div>
 
             <div className="flex items-end">
-              <button
+              <Button variant="secondary"
                 type="submit"
                 disabled={saving}
-                className="rounded-lg bg-emerald-600 px-6 py-2 text-sm text-white font-medium hover:bg-emerald-700 transition-colors disabled:opacity-50"
+
               >
                 {saving ? "Linking…" : "Link Document"}
-              </button>
+              </Button>
             </div>
           </form>
         )}
@@ -254,7 +257,7 @@ export default function DocumentsPage() {
                       )}
                     </p>
                   </div>
-                  <button
+                  <button title="Remove document"
                     onClick={() => handleDelete(doc.id)}
                     className="shrink-0 text-gray-400 hover:text-red-500 transition-colors"
                     aria-label="Remove document"

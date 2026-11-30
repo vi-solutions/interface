@@ -26,8 +26,9 @@ export class ProjectExpensesController {
   @Get()
   async findByProject(
     @Query("projectId") projectId: string,
+    @Query("includeArchived") includeArchived?: string,
   ): Promise<ApiListResponse<ProjectExpense>> {
-    const data = await this.projectExpensesService.findByProject(projectId);
+    const data = await this.projectExpensesService.findByProject(projectId, includeArchived === "true");
     return { data, total: data.length };
   }
 

@@ -213,7 +213,7 @@ export class ProjectsService {
     }));
   }
 
-  async findBudgetSummaries(userId: string | null, includeFinancials: boolean): Promise<ProjectBudgetSummary[]> {
+  async findBudgetSummaries(userId: string | null, includeFinancials: boolean, projectId: string | null = null): Promise<ProjectBudgetSummary[]> {
     const { rows } = await this.pool.query<ProjectBudgetSummary>(
       `WITH summaries AS (
          SELECT p.id, p.name, p.code,
@@ -233,7 +233,8 @@ export class ProjectsService {
          LEFT JOIN tasks t ON t.id = te.task_id
          LEFT JOIN users u ON u.id = te.user_id
          LEFT JOIN project_user_rates pur ON pur.project_id = p.id AND pur.user_id = te.user_id
-         WHERE p.status = 'active' AND c.archived_at IS NULL
+         WHERE ($3::uuid IS NOT NULL OR (p.status = 'active' AND c.archived_at IS NULL))
+           AND ($3::uuid IS NULL OR p.id = $3)
            AND (p.budget_hours IS NOT NULL OR ($2::boolean AND p.budget_cents IS NOT NULL))
            AND ($1::uuid IS NULL OR p.project_manager_id = $1
                 OR EXISTS (SELECT 1 FROM project_user_rates assigned WHERE assigned.project_id = p.id AND assigned.user_id = $1))
@@ -242,7 +243,7 @@ export class ProjectsService {
        SELECT *, ("budgetCents" - "budgetUsedCents") AS "remainingCents" FROM summaries
        ORDER BY CASE WHEN "remainingHours" < 0 OR "budgetUsedCents" > "budgetCents" THEN 0 ELSE 1 END,
                 "remainingHours" NULLS LAST, name, id`,
-      [userId, includeFinancials],
+      [userId, includeFinancials, projectId],
     );
     return rows;
   }

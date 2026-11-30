@@ -43,14 +43,17 @@ export class UserExpensesController {
 
   @Get()
   async findByProject(
+    @Req() req: Request & { user: { sub: string; isAdmin: boolean } },
     @Query("projectId") projectId?: string,
     @Query("userId") userId?: string,
   ): Promise<ApiListResponse<UserExpenseWithDetails>> {
-    if (userId && !projectId) {
-      const data = await this.userExpensesService.findByUser(userId);
+    const effectiveUserId = req.user.isAdmin ? userId : req.user.sub;
+    if (effectiveUserId && !projectId) {
+      const data = await this.userExpensesService.findByUser(effectiveUserId);
       return { data, total: data.length };
     }
-    const data = await this.userExpensesService.findByProject(projectId!);
+    if (!projectId) throw new BadRequestException("Provide a projectId or userId.");
+    const data = await this.userExpensesService.findByProject(projectId, effectiveUserId);
     return { data, total: data.length };
   }
 
@@ -90,8 +93,13 @@ export class UserExpensesController {
   }
 
   @Get(":id")
-  async findOne(@Param("id") id: string): Promise<ApiResponse<UserExpense>> {
-    return { data: await this.userExpensesService.findById(id) };
+  async findOne(
+    @Param("id") id: string,
+    @Req() req: Request & { user: { sub: string; isAdmin: boolean } },
+  ): Promise<ApiResponse<UserExpense>> {
+    const data = await this.userExpensesService.findById(id);
+    if (!req.user.isAdmin && data.userId !== req.user.sub) throw new ForbiddenException();
+    return { data };
   }
 
   @Post()

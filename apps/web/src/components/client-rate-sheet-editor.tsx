@@ -1,4 +1,5 @@
 import type { ClientRateSheetDetails, Expense, ExpenseType } from "@interface/shared";
+import { TrashIcon } from "@/components/trash-icon";
 import { Button, Card, FormField, Input, Select, Textarea } from "@/components/ui";
 
 export function ClientRateSheetEditor({ sheet, expenses, onChange }: {
@@ -37,7 +38,10 @@ export function ClientRateSheetEditor({ sheet, expenses, onChange }: {
               <FormField label="Rate / hr (CAD)" htmlFor={`sheet-role-rate-${index}`} required>
                 <Input id={`sheet-role-rate-${index}`} type="number" min="0" max="9999999.99" step="0.01" required value={Number.isFinite(service.rateCents) ? service.rateCents / 100 : ""} onChange={(event) => field("services", sheet.services.map((row, i) => i === index ? { ...row, rateCents: Math.round(event.target.valueAsNumber * 100) } : row))} />
               </FormField>
-              <Button type="button" variant="ghost" aria-label={`Remove role ${service.role || index + 1}`} disabled={sheet.services.length <= 1} onClick={() => field("services", sheet.services.filter((_, i) => i !== index))}>×</Button>
+              <Button type="button" variant="ghost" aria-label={`Remove role ${service.role || index + 1}`} disabled={sheet.services.length <= 1} onClick={() => {
+                if (!window.confirm(`Remove role "${service.role || index + 1}" from this rate sheet?`)) return;
+                field("services", sheet.services.filter((_, i) => i !== index));
+              }}>×</Button>
             </div>
           ))}
         </div>
@@ -64,7 +68,10 @@ export function ClientRateSheetEditor({ sheet, expenses, onChange }: {
                   <Input id={`sheet-expense-description-${index}`} value={expense.description ?? ""} maxLength={2000} onChange={(event) => field("expenses", sheet.expenses.map((row, i) => i === index ? { ...row, description: event.target.value || null } : row))} />
                 </FormField>
               </div>
-              <Button type="button" variant="ghost" className="mt-2 text-red-600 dark:text-red-400" onClick={() => field("expenses", sheet.expenses.filter((_, i) => i !== index))}>Remove Expense</Button>
+              <Button title={`Remove expense: ${expense.name}`} aria-label={`Remove expense: ${expense.name}`} type="button" variant="ghost" className="mt-2 text-red-600 dark:text-red-400" onClick={() => {
+                if (!window.confirm(`Remove expense "${expense.name}" from this rate sheet?`)) return;
+                field("expenses", sheet.expenses.filter((_, i) => i !== index));
+              }}><TrashIcon /></Button>
             </div>
           ))}
         </div>

@@ -22,6 +22,7 @@ export interface CreateMilestoneDto {
 
 export interface UpdateMilestoneDto {
   completed?: boolean;
+  completedAt?: string;
   name?: string;
   date?: string | null;
 }

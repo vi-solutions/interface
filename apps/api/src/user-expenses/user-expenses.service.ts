@@ -25,7 +25,7 @@ export class UserExpensesService {
     private readonly qboSync: QboSyncService,
   ) {}
 
-  async findByProject(projectId: string): Promise<UserExpenseWithDetails[]> {
+  async findByProject(projectId: string, userId?: string): Promise<UserExpenseWithDetails[]> {
     const { rows } = await this.pool.query(
       `SELECT ue.id, ue.project_id AS "projectId", ue.user_id AS "userId",
               ue.project_expense_id AS "projectExpenseId",
@@ -41,8 +41,9 @@ export class UserExpensesService {
        JOIN project_expenses pe ON pe.id = ue.project_expense_id
        LEFT JOIN expenses e ON e.id = pe.expense_id
        WHERE ue.project_id = $1
+         AND ($2::uuid IS NULL OR ue.user_id = $2)
        ORDER BY ue.date DESC, ue.created_at DESC`,
-      [projectId],
+      [projectId, userId ?? null],
     );
     return rows;
   }
@@ -184,7 +185,11 @@ export class UserExpensesService {
     const id = uuid();
     const { rows } = await this.pool.query(
       `INSERT INTO user_expenses (id, project_id, user_id, project_expense_id, date, quantity, total_cents, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8
+       FROM project_expenses pe
+       LEFT JOIN expenses e ON e.id = pe.expense_id
+       WHERE pe.id = $4 AND pe.project_id = $2 AND pe.archived_at IS NULL
+         AND (pe.expense_id IS NULL OR e.archived_at IS NULL)
        RETURNING id, project_id AS "projectId", user_id AS "userId",
                  project_expense_id AS "projectExpenseId",
                  date::text AS date, quantity, total_cents AS "totalCents",
@@ -202,6 +207,9 @@ export class UserExpensesService {
         dto.notes ?? null,
       ],
     );
+    if (!rows[0]) {
+      throw new BadRequestException("The selected expense type is archived or unavailable on this project.");
+    }
     // Fire-and-forget QBO sync
     this.qboSync.syncExpenseCreate(id);
     return rows[0];
@@ -224,8 +232,9 @@ export class UserExpensesService {
               COALESCE(pe.rate_cents, e.rate_cents) AS "rateCents"
        FROM project_expenses pe
        LEFT JOIN expenses e ON e.id = pe.expense_id
-       WHERE pe.id = $1 AND pe.project_id = $2`,
-      [projectExpenseId, existing.projectId],
+       WHERE pe.id = $1 AND pe.project_id = $2
+         AND ((pe.archived_at IS NULL AND (pe.expense_id IS NULL OR e.archived_at IS NULL)) OR pe.id = $3)`,
+      [projectExpenseId, existing.projectId, existing.projectExpenseId],
     );
     const projectExpense = projectExpenseRows[0];
     if (!projectExpense) {
