@@ -351,8 +351,9 @@ export default function InvoiceDetailPage() {
                       ))}
                   </select>
                   <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    Moves this invoice only. Time and expense entries stay on
-                    their original projects.
+                    Changing projects also moves all billable time entries from the original
+                    project within this billing period. Their task assignments are cleared.
+                    Non-billable time and expense entries stay on the original project.
                   </p>
                 </div>
                 <div className="overflow-x-auto mb-4">

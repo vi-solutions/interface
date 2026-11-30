@@ -651,6 +651,34 @@ export class InvoicesService {
         "SELECT id FROM invoices WHERE id = $1 AND updated_at = $2 FOR UPDATE", [id, invoice.sync_version],
       );
       if (!locked[0]) throw new ConflictException("This invoice changed while saving. Your edits have been kept. Reopen it to load the latest version.");
+      let timeEntryIds: string[] = [];
+      const movingProject = projectId !== invoice.project_id;
+      if (movingProject) {
+        const { rows: entries } = await client.query<{ id: string }>(
+          `SELECT te.id FROM time_entries te
+           WHERE te.project_id = $1 AND te.billable = true
+             AND te.date >= $2 AND te.date <= $3
+           ORDER BY te.id FOR UPDATE`,
+          [invoice.project_id, invoice.period_start, invoice.period_end],
+        );
+        timeEntryIds = entries.map((entry) => entry.id);
+        if (timeEntryIds.length) {
+          const { rows: overlapping } = await client.query(
+            `SELECT i.id FROM invoices i
+             WHERE i.id <> $1 AND i.project_id IN ($2, $3) AND i.status <> 'void'
+               AND EXISTS (
+                 SELECT 1 FROM time_entries te
+                 WHERE te.id = ANY($4::uuid[])
+                   AND te.date BETWEEN i.period_start AND i.period_end
+               )
+             LIMIT 1`,
+            [id, invoice.project_id, projectId, timeEntryIds],
+          );
+          if (overlapping.length) {
+            throw new ConflictException("Another invoice on the original or destination project covers time entries in this billing period. Resolve the overlapping invoice before moving this invoice and its time entries.");
+          }
+        }
+      }
       const { rows: previousLines } = await client.query(
         'SELECT type, description, quantity, unit_cents AS "unitCents", total_cents AS "totalCents" FROM invoice_line_items WHERE invoice_id = $1 ORDER BY sort_order', [id],
       );
@@ -683,6 +711,15 @@ export class InvoicesService {
           })),
         });
       }
+      if (timeEntryIds.length) {
+        // Tasks belong to a project. Match the existing individual-entry move:
+        // retain the recorded work, but clear its source-project task assignment.
+        await client.query(
+          `UPDATE time_entries SET project_id = $2, task_id = NULL, updated_at = NOW()
+           WHERE id = ANY($1::uuid[])`,
+          [timeEntryIds, projectId],
+        );
+      }
       await client.query(
         `UPDATE invoices
          SET notes = $2, due_date = $3, total_cents = $4, project_id = $5, qbo_sync_token = $6, updated_at = NOW()
@@ -712,7 +749,8 @@ export class InvoicesService {
       }
       if (updatedFields.length) {
         await recordInvoiceActivity(client, { invoiceId: id, qboInvoiceId: invoice.qbo_invoice_id ?? undefined,
-          source: "dashboard", outcome: "success", message: `Updated fields: ${updatedFields.join(", ")}.` });
+          source: "dashboard", outcome: "success", message: `Updated fields: ${updatedFields.join(", ")}.` +
+            (movingProject ? ` Moved ${timeEntryIds.length} billable time entries to the destination project.` : "") });
       }
       await client.query("COMMIT");
     } catch (error) {

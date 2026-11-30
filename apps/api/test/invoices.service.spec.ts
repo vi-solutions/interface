@@ -262,6 +262,69 @@ describe("safe invoice editing", () => {
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("project_id = $5"), ["invoice-1", null, null, 16650, "project-2", "8"]);
   });
 
+  function setupProjectMove(entryIds = ["time-1", "time-2"]) {
+    const context = setup();
+    context.pool.query.mockResolvedValueOnce({ rows: [{
+      project_id: "project-1", project_name: "Original", qbo_invoice_id: "2824",
+      qbo_sync_token: "7", status: "paid", period_start: "2026-05-01", period_end: "2026-06-30",
+    }] }).mockResolvedValueOnce({ rows: [{ name: "Destination", code: "NEW", qbo_customer_id: "customer-1" }] });
+    context.client.query.mockImplementation(async (sql: string) => ({ rows:
+      sql.includes("SELECT te.id") ? entryIds.map((id) => ({ id }))
+        : sql.startsWith("SELECT id") ? [{ id: "invoice-1" }] : [],
+    }));
+    return context;
+  }
+
+  it("moves the selected billable entries with the invoice and clears source-project tasks", async () => {
+    const { service, client, qbo, dto } = setupProjectMove();
+    await service.update("invoice-1", { ...dto, projectId: "project-2" });
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining("SELECT te.id"),
+      ["project-1", "2026-05-01", "2026-06-30"]);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining("UPDATE time_entries"),
+      [["time-1", "time-2"], "project-2"]);
+    expect(client.query.mock.calls.find(([sql]) => sql.includes("UPDATE time_entries"))![0]).toContain("task_id = NULL");
+    expect(client.query.mock.calls.some(([sql]) => sql.includes("UPDATE user_expenses"))).toBe(false);
+    expect(qbo.updateInvoice).toHaveBeenCalledTimes(1);
+    expect(client.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO invoice_activity"),
+      expect.arrayContaining([expect.stringContaining("Moved 2 billable time entries")]));
+    expect(client.query).toHaveBeenCalledWith("COMMIT");
+  });
+
+  it("does not move time entries when the project is unchanged", async () => {
+    const { service, client, dto } = setup();
+    await service.update("invoice-1", dto);
+    expect(client.query.mock.calls.some(([sql]) => sql.includes("time_entries"))).toBe(false);
+  });
+
+  it("allows an invoice move when there are no matching billable time entries", async () => {
+    const { service, client, dto } = setupProjectMove([]);
+    await service.update("invoice-1", { ...dto, projectId: "project-2" });
+    expect(client.query.mock.calls.some(([sql]) => sql.includes("UPDATE time_entries"))).toBe(false);
+    expect(client.query).toHaveBeenCalledWith("COMMIT");
+  });
+
+  it("blocks ambiguous entries covered by another invoice before contacting QBO", async () => {
+    const { service, client, qbo, dto } = setupProjectMove();
+    client.query.mockImplementation(async (sql: string) => ({ rows:
+      sql.includes("SELECT te.id") ? [{ id: "time-1" }]
+        : sql.startsWith("SELECT i.id") ? [{ id: "other-invoice" }]
+          : sql.startsWith("SELECT id") ? [{ id: "invoice-1" }] : [],
+    }));
+    await expect(service.update("invoice-1", { ...dto, projectId: "project-2" }))
+      .rejects.toThrow("Another invoice");
+    expect(qbo.updateInvoice).not.toHaveBeenCalled();
+    expect(client.query.mock.calls.some(([sql]) => /UPDATE (time_entries|invoices)/.test(sql))).toBe(false);
+    expect(client.query).toHaveBeenCalledWith("ROLLBACK");
+  });
+
+  it("leaves time entries on the original project when the QBO update fails", async () => {
+    const { service, client, qbo, dto } = setupProjectMove();
+    qbo.updateInvoice.mockRejectedValue(new Error("QBO unavailable"));
+    await expect(service.update("invoice-1", { ...dto, projectId: "project-2" })).rejects.toThrow("QBO unavailable");
+    expect(client.query.mock.calls.some(([sql]) => sql.includes("UPDATE time_entries"))).toBe(false);
+    expect(client.query).toHaveBeenCalledWith("ROLLBACK");
+  });
+
   it("blocks a move to a client that does not match the QBO invoice", async () => {
     const { service, pool, qbo, dto } = setup();
     pool.query.mockResolvedValueOnce({ rows: [{ project_id: "project-1", qbo_invoice_id: "2824", qbo_sync_token: "7", status: "draft" }] })
