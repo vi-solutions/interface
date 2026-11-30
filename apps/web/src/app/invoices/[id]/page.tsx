@@ -355,15 +355,6 @@ export default function InvoiceDetailPage() {
                     their original projects.
                   </p>
                 </div>
-
-                {invoice.qboInvoiceId && (
-                  <p className="mb-4 text-sm text-gray-500 dark:text-gray-400">
-                    Saving updates QuickBooks and the Dashboard. If the invoice
-                    changes in QuickBooks while you edit, we'll keep your edits
-                    and ask you to reopen it before saving.
-                  </p>
-                )}
-
                 <div className="overflow-x-auto mb-4">
                   <table className="w-full text-sm">
                     <thead>
