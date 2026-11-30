@@ -97,6 +97,63 @@ describe("QuickBooks customer protection", () => {
   });
 });
 
+describe("QuickBooks tax preservation when moving projects", () => {
+  function setup(taxCodes = ["3"]) {
+    const service = new QuickbooksService({} as never);
+    const internal = service as unknown as {
+      getServiceItemRef: () => Promise<string>;
+      getTaxCodeRef: () => Promise<string>;
+    };
+    jest.spyOn(internal, "getServiceItemRef").mockResolvedValue("service");
+    const defaultTax = jest.spyOn(internal, "getTaxCodeRef").mockResolvedValue("8");
+    jest.spyOn(service, "qboGet").mockResolvedValue({ Invoice: {
+      SyncToken: "7", CustomerRef: { value: "customer" },
+      // Invoice 1625: GST code 3 references rate 4. HST BC code 8 does not.
+      TxnTaxDetail: { TotalTax: 4.5, TaxLine: [{ Amount: 4.5, DetailType: "TaxLineDetail",
+        TaxLineDetail: { TaxRateRef: { value: "4" }, PercentBased: true, TaxPercent: 5, NetAmountTaxable: 90 } }] },
+      Line: taxCodes.map((code, index) => ({
+        DetailType: "SalesItemLineDetail", Description: `Old project: line ${index}`, Amount: 90,
+        SalesItemLineDetail: { Qty: 1, UnitPrice: 90, TaxCodeRef: { value: code } },
+      })),
+    } });
+    const post = jest.spyOn(service, "qboPost").mockResolvedValue({ Invoice: { SyncToken: "8" } });
+    const lineItems = taxCodes.map((_, index) => ({
+      type: "time" as const, description: `New project: line ${index}`, quantity: 1, unitCents: 9000,
+    }));
+    const save = () => service.updateInvoice("2824", {
+      customerRef: "customer", expectedSyncToken: "7", lineItems,
+    });
+    return { save, post, defaultTax, lineItems };
+  }
+
+  it.each([["3"], ["3", "4"]])(
+    "keeps existing line tax codes rather than choosing a default: %j", async (...codes) => {
+      const { save, post, defaultTax } = setup(codes);
+      await expect(save()).resolves.toBe("8");
+      const body = post.mock.calls[0][1] as { Line: Array<{ SalesItemLineDetail: { TaxCodeRef: { value: string } } }> };
+      expect(body.Line.map((line) => line.SalesItemLineDetail.TaxCodeRef.value)).toEqual(codes);
+      expect(defaultTax).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a uniform invoice tax code when amounts change or lines are added", async () => {
+    const { save, post, defaultTax, lineItems } = setup();
+    lineItems[0].quantity = 2;
+    lineItems.push({ ...lineItems[0], description: "New fee" });
+    await save();
+    const body = post.mock.calls[0][1] as { Line: Array<{ SalesItemLineDetail: { TaxCodeRef: { value: string } } }> };
+    expect(body.Line.map((line) => line.SalesItemLineDetail.TaxCodeRef.value)).toEqual(["3", "3"]);
+    expect(defaultTax).not.toHaveBeenCalled();
+  });
+
+  it("blocks ambiguous changes to invoices with multiple tax codes before posting", async () => {
+    const { save, post, lineItems } = setup(["original-gst", "exempt"]);
+    lineItems[0].quantity = 2;
+    await expect(save()).rejects.toThrow("multiple QuickBooks tax codes");
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
 describe.each(["create", "update"] as const)("expense invoice income mapping on %s", (operation) => {
   function setup() {
     const service = new QuickbooksService({} as never);

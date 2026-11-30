@@ -105,7 +105,7 @@ export interface QboInvoiceEditSnapshot {
   invoiceNumber: string | null;
   dueDate: string | null;
   notes: string | null;
-  lineItems: Array<{ description: string; quantity: number; unitCents: number; totalCents: number }>;
+  lineItems: Array<{ description: string; quantity: number; unitCents: number; totalCents: number; taxCodeRef?: string }>;
   canUpdate: boolean;
 }
 

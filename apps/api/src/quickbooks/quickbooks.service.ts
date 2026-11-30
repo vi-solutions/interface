@@ -561,15 +561,16 @@ export class QuickbooksService {
     return created.Item.Id;
   }
 
-  private async buildInvoiceLines(items: InvoiceLineItemDto[]) {
+  private async buildInvoiceLines(items: InvoiceLineItemDto[], taxCodes: Array<string | undefined> = []) {
     // Resolve only the mappings needed by this invoice. Expense mapping is checked
     // each time so edits made to QBO's products/accounts take effect immediately.
     const serviceRef = items.some((item) => item.type !== "expense")
       ? await this.getServiceItemRef() : null;
     const expenseRef = items.some((item) => item.type === "expense")
       ? await this.getBillableExpenseItemRef() : null;
-    const taxCode = await this.getTaxCodeRef();
-    return items.map((item) => ({
+    const defaultTaxCode = items.some((_, index) => !taxCodes[index])
+      ? await this.getTaxCodeRef() : undefined;
+    return items.map((item, index) => ({
       Amount: Math.round(item.unitCents * item.quantity) / 100,
       DetailType: "SalesItemLineDetail",
       Description: item.description,
@@ -577,7 +578,7 @@ export class QuickbooksService {
         ItemRef: { value: item.type === "expense" ? expenseRef! : serviceRef! },
         Qty: item.quantity,
         UnitPrice: item.unitCents / 100,
-        TaxCodeRef: { value: taxCode },
+        TaxCodeRef: { value: taxCodes[index] ?? defaultTaxCode! },
       },
     }));
   }
@@ -704,7 +705,7 @@ export class QuickbooksService {
         DueDate?: string; CustomerMemo?: { value: string }; PrivateNote?: string;
         Line: Array<{
           DetailType: string; Description?: string; Amount?: number;
-          SalesItemLineDetail?: { Qty?: number; UnitPrice?: number };
+          SalesItemLineDetail?: { Qty?: number; UnitPrice?: number; TaxCodeRef?: { value: string } };
         }>;
       };
     }>(`/invoice/${encodeURIComponent(qboId)}`);
@@ -721,6 +722,7 @@ export class QuickbooksService {
         quantity: line.SalesItemLineDetail?.Qty ?? 1,
         unitCents: Math.round((line.SalesItemLineDetail?.UnitPrice ?? line.Amount ?? 0) * 100),
         totalCents: Math.round((line.Amount ?? 0) * 100),
+        taxCodeRef: line.SalesItemLineDetail?.TaxCodeRef?.value,
       })),
     };
   }
@@ -745,7 +747,20 @@ export class QuickbooksService {
     if (!existing.canUpdate) {
       throw new BadRequestException("This QBO invoice is voided or contains line types the Dashboard cannot safely replace. This invoice cannot be edited here.");
     }
-    const lines = await this.buildInvoiceLines(params.lineItems);
+    // Project moves rewrite descriptions but must retain the invoice's tax setup.
+    // A sparse update leaves QBO's existing transaction tax details in place;
+    // applying an unrelated default code can conflict with those stored rates.
+    const existingLines = existing.lineItems ?? [];
+    const existingTaxCodes = [...new Set(existingLines.map((line) => line.taxCodeRef).filter((code): code is string => !!code))];
+    const sameLineAmounts = existingLines.length === params.lineItems.length &&
+      existingLines.every((line, index) => line.quantity === params.lineItems[index].quantity &&
+        line.unitCents === params.lineItems[index].unitCents);
+    if (existingTaxCodes.length > 1 && !sameLineAmounts) {
+      throw new BadRequestException("This invoice uses multiple QuickBooks tax codes. Edit its line amounts in QuickBooks, then reopen it here before moving projects.");
+    }
+    const taxCodes = params.lineItems.map((_, index) => sameLineAmounts
+      ? existingLines[index].taxCodeRef : existingTaxCodes[0]);
+    const lines = await this.buildInvoiceLines(params.lineItems, taxCodes);
 
     const result = await this.qboPost<{ Invoice: { SyncToken: string } }>("/invoice", {
       Id: qboId,
