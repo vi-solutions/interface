@@ -35,6 +35,7 @@ import type {
 } from "@interface/shared";
 import { api, apiUpload } from "@/lib/api";
 import { projectTaskBudget } from "@/lib/project-task-budget";
+import { roundedTimeSpendCents } from "@/lib/rounded-time-spend";
 import {
   formatDateString,
   localDateFromDateString,
@@ -480,10 +481,7 @@ function ProjectDetailContent() {
     if (!e.billable) return sum;
     return sum + Number(e.hours) * (rateByUser[e.userId] ?? 0);
   }, 0);
-  const budgetRevenueCents = budgetedEntries.reduce((sum, e) => {
-    if (!e.billable) return sum;
-    return sum + Number(e.hours) * (rateByUser[e.userId] ?? 0);
-  }, 0);
+  const budgetRevenueCents = roundedTimeSpendCents(budgetedEntries, rateByUser);
 
   // Cost = sum of all hours × hourly wage + 15% burden (vacation, EI, CPP, etc.)
   const BURDEN_RATE = 1.15;
@@ -1184,6 +1182,7 @@ function ProjectDetailContent() {
                               <p className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide">
                                 Project Budget (CAD)
                               </p>
+                              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Billable time rounded up to 0.5h per entry.</p>
                               <p className="mt-1 text-xl font-bold tabular-nums text-gray-900 dark:text-gray-100">
                                 {formatCurrency(budgetUsedCents)} /{" "}
                                 {formatCurrency(project.budgetCents)}
@@ -1354,6 +1353,7 @@ function ProjectDetailContent() {
                               <p className="mt-1 text-xs tabular-nums text-gray-500 dark:text-gray-400">
                                 {format(used)} / {format(total)} used
                               </p>
+                              {label === "Budget (CAD)" && <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Billable time rounded up to 0.5h per entry.</p>}
                               {percent != null && <div className="mt-2 h-1.5 w-full rounded-full bg-gray-200 dark:bg-gray-700" aria-hidden="true">
                                 <div className={`h-1.5 rounded-full ${percent >= 90 ? "bg-red-500" : percent >= 70 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${percent}%` }} />
                               </div>}

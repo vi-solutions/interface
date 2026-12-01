@@ -16,6 +16,24 @@ import type {
   UpdateProjectDto,
 } from "@interface/shared";
 
+// Same calculation as invoice time lines: round each entry up to half an hour,
+// then round each employee's extended line amount to cents.
+const roundedBudgetSpend = `COALESCE((
+  SELECT SUM(ROUND(employee_time.hours * employee_time.rate_cents))
+  FROM (
+    SELECT SUM(CEIL(budget_time.hours * 2) / 2.0) AS hours,
+           COALESCE(budget_rates.hourly_rate_cents, budget_user.rate_cents, 0) AS rate_cents
+    FROM time_entries budget_time
+    JOIN users budget_user ON budget_user.id = budget_time.user_id
+    LEFT JOIN tasks budget_task ON budget_task.id = budget_time.task_id
+    LEFT JOIN project_user_rates budget_rates
+      ON budget_rates.project_id = budget_time.project_id AND budget_rates.user_id = budget_time.user_id
+    WHERE budget_time.project_id = p.id AND budget_time.billable = true
+      AND COALESCE(budget_task.counts_toward_budget, TRUE)
+    GROUP BY budget_time.user_id, budget_rates.hourly_rate_cents, budget_user.rate_cents
+  ) employee_time
+), 0)`;
+
 @Injectable()
 export class ProjectsService {
   constructor(@Inject(DATABASE_POOL) private readonly pool: Pool) {}
@@ -222,11 +240,7 @@ export class ProjectsService {
                 COALESCE(SUM(te.hours) FILTER (WHERE COALESCE(t.counts_toward_budget, TRUE)), 0)::float8 AS "usedHours",
                 (p.budget_hours - COALESCE(SUM(te.hours) FILTER (WHERE COALESCE(t.counts_toward_budget, TRUE)), 0))::float8 AS "remainingHours",
                 CASE WHEN $2::boolean THEN p.budget_cents::float8 ELSE NULL END AS "budgetCents",
-                CASE WHEN $2::boolean THEN ROUND(COALESCE(SUM(
-                  CASE WHEN te.billable AND COALESCE(t.counts_toward_budget, TRUE)
-                    THEN te.hours * COALESCE(pur.hourly_rate_cents, u.rate_cents, 0)
-                    ELSE 0 END
-                ), 0))::float8 ELSE NULL END AS "budgetUsedCents"
+                CASE WHEN $2::boolean THEN ${roundedBudgetSpend}::float8 ELSE NULL END AS "budgetUsedCents"
          FROM projects p
          JOIN clients c ON c.id = p.client_id
          LEFT JOIN time_entries te ON te.project_id = p.id
@@ -256,12 +270,7 @@ export class ProjectsService {
          p.name,
          json_build_object('id', c.id, 'name', c.name) AS client,
          p.budget_cents AS "budgetCents",
-         COALESCE(SUM(
-           CASE WHEN te.billable AND COALESCE(tk.counts_toward_budget, true)
-             THEN te.hours * COALESCE(pur.hourly_rate_cents, u.rate_cents)
-             ELSE 0
-           END
-         ), 0)::bigint AS "budgetUsedCents",
+         ${roundedBudgetSpend}::bigint AS "budgetUsedCents",
          COALESCE(SUM(
            CASE WHEN te.billable
              THEN te.hours * COALESCE(pur.hourly_rate_cents, u.rate_cents)
