@@ -656,7 +656,7 @@ export class InvoicesService {
       if (movingProject) {
         const { rows: entries } = await client.query<{ id: string }>(
           `SELECT te.id FROM time_entries te
-           WHERE te.project_id = $1 AND te.billable = true
+           WHERE te.project_id = $1
              AND te.date >= $2 AND te.date <= $3
            ORDER BY te.id FOR UPDATE`,
           [invoice.project_id, invoice.period_start, invoice.period_end],
@@ -750,7 +750,7 @@ export class InvoicesService {
       if (updatedFields.length) {
         await recordInvoiceActivity(client, { invoiceId: id, qboInvoiceId: invoice.qbo_invoice_id ?? undefined,
           source: "dashboard", outcome: "success", message: `Updated fields: ${updatedFields.join(", ")}.` +
-            (movingProject ? ` Moved ${timeEntryIds.length} billable time entries to the destination project.` : "") });
+            (movingProject ? ` Moved ${timeEntryIds.length} time entries to the destination project.` : "") });
       }
       await client.query("COMMIT");
     } catch (error) {

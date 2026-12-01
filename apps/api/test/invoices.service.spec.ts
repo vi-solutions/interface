@@ -275,18 +275,20 @@ describe("safe invoice editing", () => {
     return context;
   }
 
-  it("moves the selected billable entries with the invoice and clears source-project tasks", async () => {
+  it("moves all time entries in the invoice period and clears source-project tasks", async () => {
     const { service, client, qbo, dto } = setupProjectMove();
     await service.update("invoice-1", { ...dto, projectId: "project-2" });
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("SELECT te.id"),
       ["project-1", "2026-05-01", "2026-06-30"]);
+    const selection = client.query.mock.calls.find(([sql]) => sql.includes("SELECT te.id"))![0];
+    expect(selection).not.toContain("billable");
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("UPDATE time_entries"),
       [["time-1", "time-2"], "project-2"]);
     expect(client.query.mock.calls.find(([sql]) => sql.includes("UPDATE time_entries"))![0]).toContain("task_id = NULL");
     expect(client.query.mock.calls.some(([sql]) => sql.includes("UPDATE user_expenses"))).toBe(false);
     expect(qbo.updateInvoice).toHaveBeenCalledTimes(1);
     expect(client.query).toHaveBeenCalledWith(expect.stringContaining("INSERT INTO invoice_activity"),
-      expect.arrayContaining([expect.stringContaining("Moved 2 billable time entries")]));
+      expect.arrayContaining([expect.stringContaining("Moved 2 time entries")]));
     expect(client.query).toHaveBeenCalledWith("COMMIT");
   });
 
@@ -296,7 +298,7 @@ describe("safe invoice editing", () => {
     expect(client.query.mock.calls.some(([sql]) => sql.includes("time_entries"))).toBe(false);
   });
 
-  it("allows an invoice move when there are no matching billable time entries", async () => {
+  it("allows an invoice move when there are no matching time entries", async () => {
     const { service, client, dto } = setupProjectMove([]);
     await service.update("invoice-1", { ...dto, projectId: "project-2" });
     expect(client.query.mock.calls.some(([sql]) => sql.includes("UPDATE time_entries"))).toBe(false);
